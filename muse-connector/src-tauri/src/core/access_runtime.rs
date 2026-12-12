@@ -296,11 +296,50 @@ impl AccessRuntime {
                         normalized
                     };
                 }
+                // Retain inaccessible pre-binding folders for repair without letting
+                // a replacement later inherit a grant just by reusing the path.
+                #[cfg(target_os = "macos")]
+                if development_home.is_none() {
+                    for path in settings.policy.roots.values() {
+                        if !settings.policy.bindings.contains_key(path)
+                            && !super::volumes::external(path)
+                            && path.is_absolute()
+                            && !super::access::is_drive_root(path)
+                            && !protected_path(path, &protected)
+                            && !path
+                                .components()
+                                .any(|c| c == std::path::Component::ParentDir)
+                            && let Err(problem) = super::volumes::Binding::read(path)
+                        {
+                            settings
+                                .policy
+                                .bindings
+                                .insert(path.clone(), super::volumes::Binding::unverified());
+                            load_warnings.push(super::volumes::message(path, problem));
+                        }
+                    }
+                }
                 match settings
                     .policy
                     .sanitize_loaded(&protected, development_home.as_deref())
                 {
                     Ok(removed) => {
+                        // Pin validated, pre-upgrade local grants for this session.
+                        // Persist them on the next edit, never rewrite user data on launch.
+                        #[cfg(target_os = "macos")]
+                        if development_home.is_none() {
+                            for path in settings.policy.roots.values() {
+                                if !super::volumes::external(path) {
+                                    settings.policy.bindings.entry(path.clone()).or_insert_with(
+                                        || {
+                                            super::volumes::Binding::read(path).unwrap_or_else(
+                                                |_| super::volumes::Binding::unverified(),
+                                            )
+                                        },
+                                    );
+                                }
+                            }
+                        }
                         for issue in removed {
                             let display_path = clean_display_path(&issue.path);
                             load_warnings.push(crate::profile::msgf(
@@ -555,7 +594,7 @@ impl AccessRuntime {
             && record.enabled
             && principal.allows_exec()
             && write_roots.iter().any(|(alias, path)| {
-                !super::access::is_network_path(path) && read_roots.get(alias) == Some(path)
+                !super::access::file_only(path) && read_roots.get(alias) == Some(path)
             });
         let mut union = BTreeSet::new();
         for alias in search_roots
@@ -586,9 +625,16 @@ impl AccessRuntime {
         field(record.muse_name.as_deref().unwrap_or_default().as_bytes());
         field(record.note.as_bytes());
         for (alias, path) in &write_roots {
-            if !super::access::is_network_path(path) && read_roots.get(alias) == Some(path) {
+            if !super::access::file_only(path) && read_roots.get(alias) == Some(path) {
                 field(alias.as_bytes());
                 field(path.as_os_str().as_encoded_bytes());
+                #[cfg(target_os = "macos")]
+                if let Some(policy) = policy
+                    && let Some(root) = policy.roots.get(agent_tokens::split_root_scope(alias).0)
+                    && let Some(binding) = policy.bindings.get(root)
+                {
+                    field(&serde_json::to_vec(binding).unwrap_or_default());
+                }
             }
         }
         AgentTokenView {
@@ -1067,6 +1113,10 @@ impl AccessRuntime {
 
     fn resolve_scoped_subdir(&self, base: &Path, sub: &str, op: Operation) -> Option<PathBuf> {
         let candidate = base.join(sub.replace('/', std::path::MAIN_SEPARATOR_STR));
+        #[cfg(target_os = "macos")]
+        if super::volumes::mounted(base) != super::volumes::mounted(&candidate) {
+            return None;
+        }
         if super::access::is_network_path(base) {
             super::access::reject_network_target_reparse(base, &candidate).ok()?;
         } else {
@@ -1152,9 +1202,7 @@ impl AccessRuntime {
         self.agent_roots_for(principal, Operation::Write)
             .unwrap_or_default()
             .iter()
-            .any(|(alias, path)| {
-                !super::access::is_network_path(path) && read.get(alias) == Some(path)
-            })
+            .any(|(alias, path)| !super::access::file_only(path) && read.get(alias) == Some(path))
     }
 
     pub(crate) fn is_network_root_alias(&self, alias: &str) -> bool {
@@ -1189,7 +1237,7 @@ impl AccessRuntime {
         for (alias, path) in combined {
             if super::access::is_network_path(&path) {
                 network_roots.push(alias);
-            } else if super::access::is_drive_root(&path) {
+            } else if !super::access::file_only(&path) && super::access::is_drive_root(&path) {
                 drive_roots.push(alias);
             }
         }
@@ -1351,6 +1399,15 @@ impl AccessRuntime {
                 "해당하는 권한 부여 폴더를 찾을 수 없습니다",
             ));
         };
+        #[cfg(target_os = "macos")]
+        if super::volumes::external(base)
+            && let Some(policy) = self.policy()
+        {
+            let health = super::volumes::status(&policy, base);
+            if health != super::volumes::Status::Online {
+                return Err(super::volumes::message(base, health));
+            }
+        }
         let norm_parent = relative
             .map(|r| r.replace('\\', "/"))
             .unwrap_or_default()
@@ -1403,6 +1460,10 @@ impl AccessRuntime {
                 continue;
             }
             let path = entry.path();
+            #[cfg(target_os = "macos")]
+            if super::volumes::mounted(base) != super::volumes::mounted(&path) {
+                continue;
+            }
             let reparse_ok = if super::access::is_network_path(base) {
                 super::access::reject_network_target_reparse(base, &path).is_ok()
             } else {
@@ -1616,6 +1677,17 @@ impl AccessRuntime {
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut seen_network_paths = std::collections::BTreeSet::new();
         for path in policy.roots.values().chain(policy.network_roots.values()) {
+            #[cfg(target_os = "macos")]
+            if self.development_home.is_none()
+                && saved.is_some_and(|p| {
+                    p.roots.values().any(|v| v == path)
+                        && p.bindings.get(path) == policy.bindings.get(path)
+                })
+                && (super::volumes::external(path)
+                    || super::volumes::status(policy, path) != super::volumes::Status::Online)
+            {
+                continue;
+            }
             if super::access::is_network_path(path) {
                 let preserved = saved.is_some_and(|prev| {
                     prev.roots
@@ -1671,6 +1743,16 @@ impl AccessRuntime {
                 if !policy.permits_folder(alias, Operation::Write) {
                     continue;
                 }
+                #[cfg(target_os = "macos")]
+                if super::volumes::external(path)
+                    && saved.is_some_and(|prev| {
+                        prev.bindings.get(path) == policy.bindings.get(path)
+                            && prev.roots.get(alias) == Some(path)
+                    })
+                    && !protected_path(path, &self.write_protected)
+                {
+                    continue;
+                }
                 let canonical =
                     super::path_guard::canonical_non_strict(path).unwrap_or_else(|_| path.clone());
                 if protected_path(path, &self.write_protected)
@@ -1704,7 +1786,13 @@ impl AccessRuntime {
                 ));
             }
             if let Some(disks) = &policy.disks
-                && disks.iter().any(|alias| !local.contains_key(alias))
+                && disks.iter().any(|alias| {
+                    !local.contains_key(alias)
+                        && !saved.is_some_and(|p| {
+                            alias.starts_with("vol-")
+                                && p.disks.as_ref().is_some_and(|d| d.contains(alias))
+                        })
+                })
             {
                 return Err(crate::profile::msg(
                     "所选磁盘当前不可用，请重新选择",
@@ -1755,6 +1843,10 @@ impl AccessRuntime {
             )
         })?;
         let search_changed = access.policy.as_ref().is_none_or(|previous| {
+            #[cfg(target_os = "macos")]
+            if previous.bindings != policy.bindings {
+                return true;
+            }
             let local = self.local_roots();
             previous.roots_for(Operation::Search, &local)
                 != policy.roots_for(Operation::Search, &local)
@@ -1795,7 +1887,7 @@ impl AccessRuntime {
                 return;
             };
             // Never prewarm/crawl SMB network shares in the background.
-            roots.retain(|_, path| !super::access::is_network_path(path));
+            roots.retain(|_, path| !super::access::file_only(path));
             if roots.is_empty() {
                 return;
             }
@@ -2071,6 +2163,10 @@ impl AccessRuntime {
         } else {
             &self.protected
         };
+        #[cfg(target_os = "macos")]
+        if super::volumes::external(target) {
+            return false;
+        }
         if protected_path(target, protected) {
             return false;
         }
@@ -2090,6 +2186,14 @@ impl AccessRuntime {
             return policy
                 .roots_for(operation, &self.local_roots())
                 .is_some_and(|roots| roots.values().any(|root| inside(target, root)));
+        }
+        #[cfg(target_os = "macos")]
+        if policy.bindings.keys().any(|path| {
+            target.starts_with(path)
+                && (super::volumes::external(path)
+                    || super::volumes::status(policy, path) != super::volumes::Status::Online)
+        }) {
+            return false;
         }
         if !writing {
             return true;
@@ -2121,6 +2225,11 @@ impl AccessRuntime {
         Ok(true)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn production(&self) -> bool {
+        self.development_home.is_none()
+    }
+
     fn local_roots(&self) -> BTreeMap<String, PathBuf> {
         if let Some(home) = &self.development_home {
             let fixture = home.join("files");
@@ -2129,6 +2238,14 @@ impl AccessRuntime {
                 .map(|path| ("test-disk".into(), path))
                 .collect();
         }
+        #[cfg(target_os = "macos")]
+        {
+            return fixed_local_roots()
+                .into_iter()
+                .chain(super::volumes::disks())
+                .collect();
+        }
+        #[cfg(not(target_os = "macos"))]
         fixed_local_roots()
     }
 
@@ -2191,7 +2308,13 @@ impl AccessRuntime {
                     let operation = operations[index];
                     policy.grant(operation) == GrantScope::Folders
                         && policy.permits_folder(alias, operation)
-                        && protected_path(&path, &authorized[index])
+                        && authorized[index].iter().any(|root| {
+                            #[cfg(target_os = "macos")]
+                            if super::volumes::mounted(root) != super::volumes::mounted(&path) {
+                                return false;
+                            }
+                            protected_path(&path, std::slice::from_ref(root))
+                        })
                         && (saved.grant(operation) != GrantScope::Folders
                             || !saved.roots.iter().any(|(alias, root)| {
                                 !saved.permits_folder(alias, operation) && same_path(&path, root)
@@ -2268,7 +2391,6 @@ impl AccessRuntime {
             .map_err(|_| AgentSearchError::Search(SearchError::Busy))?;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            let lifecycle = self.index_lifecycle.lock().unwrap();
             let mixed = request
                 .cursor
                 .as_deref()
@@ -2307,8 +2429,44 @@ impl AccessRuntime {
             let local_roots = self.operation_roots(&policy, Operation::Search);
             let global_roots = policy
                 .roots_for(Operation::Search, &local_roots)
-                .filter(|roots| !roots.is_empty())
                 .ok_or_else(denied)?;
+            #[cfg(target_os = "macos")]
+            let (global_roots, missing) = {
+                use super::volumes;
+                let mut roots = global_roots;
+                let states = volumes::probe_paths(
+                    &policy,
+                    roots
+                        .iter()
+                        .filter(|(alias, path)| {
+                            volumes::external(path)
+                                && request.root.as_ref().is_none_or(|id| id == *alias)
+                                && principal.as_ref().is_none_or(|p| p.allows_root(alias))
+                        })
+                        .map(|(_, path)| path),
+                );
+                roots.retain(|_, path| {
+                    states
+                        .get(path)
+                        .is_none_or(|s| *s == volumes::Status::Online)
+                });
+                let missing = if request.root.is_none() {
+                    missing_search_scopes(&policy, &roots, |alias| {
+                        principal.as_ref().is_none_or(|p| p.allows_root(alias))
+                    })
+                } else {
+                    vec![]
+                };
+                (roots, missing)
+            };
+            if global_roots.is_empty() {
+                return Err(denied());
+            }
+            // Don't hold the lifecycle lock while waiting for a network probe.
+            let lifecycle = self.index_lifecycle.lock().unwrap();
+            if cancel.load(Ordering::Acquire) {
+                return Err(AgentSearchError::Search(SearchError::Cancelled));
+            }
             let mut roots = global_roots.clone();
             if let Some(p) = principal.as_ref() {
                 roots.retain(|alias, _| p.allows_root(alias));
@@ -2383,6 +2541,15 @@ impl AccessRuntime {
             }
             let (result, pending_scan_indexes) =
                 search_outcome.map_err(AgentSearchError::Search)?;
+            #[cfg(target_os = "macos")]
+            let result = {
+                let mut result = result;
+                if !missing.is_empty() {
+                    result.complete = false;
+                    result.scopes.extend(missing);
+                }
+                result
+            };
             if full_global_scope
                 && request.root.is_none()
                 && request.cursor.is_none()
@@ -2482,11 +2649,17 @@ impl AccessRuntime {
             }
         }
         #[cfg(target_os = "macos")]
+        let local_authorized: Vec<_> = authorized_roots
+            .iter()
+            .filter(|p| !super::access::file_only(p))
+            .cloned()
+            .collect();
+        #[cfg(target_os = "macos")]
         if let Some(engine) = &self.spotlight
             && let Some(response) = index.search_spotlight(
                 engine,
                 local_roots,
-                authorized_roots,
+                &local_authorized,
                 &excluded,
                 request,
                 cancel,
@@ -2514,7 +2687,7 @@ impl AccessRuntime {
         let (network_roots, local_roots): (BTreeMap<_, _>, BTreeMap<_, _>) = roots
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
-            .partition(|(_, p)| super::access::is_network_path(p));
+            .partition(|(_, p)| super::access::file_only(p));
 
         let mixed = request
             .cursor
@@ -2591,6 +2764,46 @@ fn normalize_protected(path: PathBuf) -> PathBuf {
     super::path_guard::canonical_non_strict(&path).unwrap_or(path)
 }
 
+#[cfg(target_os = "macos")]
+fn missing_search_scopes(
+    policy: &AccessPolicy,
+    available: &BTreeMap<String, PathBuf>,
+    permitted: impl Fn(&str) -> bool,
+) -> Vec<super::search::SearchScope> {
+    let mut missing = Vec::new();
+    let mut check = |alias: &String| {
+        if !available.contains_key(alias) && permitted(alias) {
+            missing.push(super::search::SearchScope {
+                root: alias.clone(),
+                state: "partial",
+            });
+        }
+    };
+    match policy.search {
+        GrantScope::Folders => {
+            for alias in policy
+                .roots
+                .keys()
+                .filter(|alias| policy.permits_folder(alias, Operation::Search))
+            {
+                check(alias);
+            }
+        }
+        GrantScope::AllLocal => {
+            for alias in policy
+                .disks
+                .iter()
+                .flatten()
+                .filter(|alias| alias.starts_with("vol-"))
+            {
+                check(alias);
+            }
+        }
+        GrantScope::Off => {}
+    }
+    missing
+}
+
 fn production_search_excluded(user_home: Option<&Path>) -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -2600,6 +2813,7 @@ fn production_search_excluded(user_home: Option<&Path>) -> Vec<PathBuf> {
         // Direct read/list requests into non-protected paths still work when requested explicitly.
         let mut excluded = Vec::new();
         for path in [
+            "/Volumes",
             "/System",
             "/Library",
             "/Applications",
@@ -2954,6 +3168,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 fn inside(path: &Path, root: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if super::volumes::mounted(root) != super::volumes::mounted(path) {
+        return false;
+    }
     super::path_guard::canonical_non_strict(root)
         .is_ok_and(|canon_root| super::access::within(path, &canon_root))
 }
@@ -2998,6 +3216,115 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0.home);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn missing_scope_is_partial_only_for_tokens_that_can_search_it() {
+        use super::super::volumes;
+        let fixture = Fixture::new();
+        let runtime = fixture.open();
+        let local = fixture.0.home.join("files");
+        let missing = fixture.0.home.join("missing");
+        let ignored = fixture.0.home.join("hidden");
+        let policy = AccessPolicy {
+            roots: BTreeMap::from([
+                ("local".into(), local),
+                ("offline".into(), missing.clone()),
+                ("hidden".into(), ignored.clone()),
+            ]),
+            bindings: BTreeMap::from([
+                (missing, volumes::Binding::unverified()),
+                (ignored, volumes::Binding::unverified()),
+            ]),
+            search: GrantScope::Folders,
+            folder_grants: Some(BTreeMap::from([
+                (
+                    "local".into(),
+                    super::super::access::FolderGrant {
+                        search: true,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "offline".into(),
+                    super::super::access::FolderGrant {
+                        search: true,
+                        ..Default::default()
+                    },
+                ),
+                ("hidden".into(), Default::default()),
+            ])),
+            ..Default::default()
+        };
+        runtime.save(policy, false).unwrap();
+        let global = runtime.issue_agent_token(|_| {}).unwrap();
+        let scoped = runtime
+            .create_agent_token(
+                AgentTokenDraft {
+                    roots: Some(BTreeSet::from(["local".into()])),
+                    ..Default::default()
+                },
+                false,
+                |_| {},
+            )
+            .unwrap()
+            .secret;
+        for (secret, selected, partial) in [
+            (&global, None, true),
+            (&scoped, None, false),
+            (&global, Some("local".to_string()), false),
+        ] {
+            let page = runtime
+                .clone()
+                .search_agent(
+                    &format!("Bearer {secret}"),
+                    SearchRequest {
+                        root: selected,
+                        name: "hello".into(),
+                        refresh: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(
+                page.hits
+                    .iter()
+                    .any(|hit| hit.root == "local" && hit.path == "hello.txt")
+            );
+            assert_eq!(page.complete, !partial);
+            assert_eq!(
+                page.scopes
+                    .iter()
+                    .any(|s| s.root == "offline" && s.state == "partial"),
+                partial
+            );
+            assert!(
+                page.scopes
+                    .iter()
+                    .all(|s| (partial && s.root == "offline") || s.root == "local")
+            );
+        }
+    }
+
+    #[test]
+    fn reopening_isolated_profile_preserves_preferences_policy_and_test_token() {
+        let fixture = Fixture::new();
+        let mut preferences = fixture.0.load_desktop().unwrap();
+        preferences.language = crate::profile::Language::Japanese;
+        preferences.start_minimized = true;
+        fixture.0.save_desktop(&preferences).unwrap();
+        let runtime = fixture.open();
+        runtime.save(Fixture::full_search(), false).unwrap();
+        let secret = runtime.issue_agent_token(|_| {}).unwrap();
+        drop(runtime);
+        let reopened = fixture.open();
+        let restored = fixture.0.load_desktop().unwrap();
+        assert!(restored.start_minimized);
+        assert_eq!(restored.language, preferences.language);
+        assert_eq!(reopened.policy(), Some(Fixture::full_search()));
+        assert!(reopened.agent_auth(Some(&format!("Bearer {secret}"))));
     }
 
     #[test]
@@ -3589,7 +3916,24 @@ mod tests {
         };
         let (runtime, error) = AccessRuntime::open(&profile);
         assert!(error.is_none());
-        assert_eq!(runtime.local_disk_aliases(), vec!["root".to_owned()]);
+        let disks = runtime.local_disk_aliases();
+        #[cfg(target_os = "macos")]
+        {
+            // The picker lists mounted disks, but no disk other than the system
+            // disk may be implicitly granted. Exercise this with a live image.
+            assert!(disks.iter().any(|alias| alias == "root"));
+            assert!(
+                disks
+                    .iter()
+                    .all(|alias| alias == "root" || alias.starts_with("vol-"))
+            );
+            if let Some(name) = std::env::var_os("MUSE_QA_MOUNT_NAME") {
+                let mount = Path::new("/Volumes").join(name);
+                assert!(disks.contains(&super::super::volumes::alias(&mount)));
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(disks, vec!["root".to_owned()]);
 
         let wrong_disk = AccessPolicy {
             mode: ScopeMode::Full,
@@ -3616,6 +3960,17 @@ mod tests {
             runtime.agent_roots(Operation::Read),
             Some(BTreeMap::from([("root".to_owned(), PathBuf::from("/"))]))
         );
+
+        #[cfg(target_os = "macos")]
+        for op in [Operation::Read, Operation::Write, Operation::Search] {
+            assert_eq!(
+                runtime.agent_roots(op),
+                Some(BTreeMap::from([("root".into(), PathBuf::from("/"))]))
+            );
+            for alias in disks.iter().filter(|alias| alias.starts_with("vol-")) {
+                assert!(runtime.resolve_agent_file(op, alias, "note.txt").is_err());
+            }
+        }
 
         let canonical_work = std::fs::canonicalize(&work_dir).unwrap();
         let rel_dir = canonical_work
@@ -3781,6 +4136,8 @@ mod tests {
         let policy = AccessPolicy {
             mode: ScopeMode::Folders,
             roots: BTreeMap::from([("workspace".into(), work.clone())]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             search: GrantScope::Folders,
             read: GrantScope::Folders,
@@ -3915,6 +4272,8 @@ mod tests {
                     ("local".into(), local_dir.clone()),
                     ("orders".into(), offline_unc),
                 ]),
+                #[cfg(target_os = "macos")]
+                bindings: Default::default(),
                 network_roots: BTreeMap::new(),
                 folder_grants: None,
                 disks: None,
@@ -4057,6 +4416,8 @@ mod tests {
             policy: AccessPolicy {
                 mode: ScopeMode::Full,
                 roots: BTreeMap::new(),
+                #[cfg(target_os = "macos")]
+                bindings: Default::default(),
                 network_roots: BTreeMap::from([("orders".into(), offline_unc)]),
                 folder_grants: None,
                 disks: None,
@@ -4184,6 +4545,8 @@ mod tests {
                     ("valid".into(), valid_dir.clone()),
                     ("deleted".into(), missing_dir),
                 ]),
+                #[cfg(target_os = "macos")]
+                bindings: Default::default(),
                 network_roots: BTreeMap::new(),
                 folder_grants: None,
                 disks: None,
@@ -4430,6 +4793,8 @@ mod tests {
         let policy = AccessPolicy {
             mode: ScopeMode::Folders,
             roots: BTreeMap::from([("work".into(), root_dir.clone())]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: None,
             disks: None,

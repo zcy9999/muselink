@@ -14,7 +14,7 @@ Only artifacts built by this repository's GitHub Actions release workflow from t
 
 - `MuseLink-<version>-windows-x64-setup.exe` (Windows NSIS installer)
 
-Portable archives, Linux packages, and macOS builds are distributed unsigned (macOS builds are ad-hoc signed and not notarized; this is documented in the release notes). Release checksums (`SHA256SUMS.txt`) and Minisign signatures for the in-app updater continue to be published alongside every release.
+Windows portable archives and Linux packages are distributed without platform code signatures. Both macOS Universal formats contain an ad hoc signed app without Developer ID or Apple notarization. Gatekeeper may prevent launch. Updates on macOS are manual downloads only. Release checksums (`SHA256SUMS.txt`) and Minisign signatures for the in-app updater continue to be published alongside every release.
 
 ## Build integrity
 
@@ -27,6 +27,7 @@ Portable archives, Linux packages, and macOS builds are distributed unsigned (ma
 MuseLink is a local bridge that lets the Muse AI assistant access user-authorized files and, optionally, run commands on the user's own computer. This functionality is intentional, documented, and gated:
 
 - File access is limited to folders the user explicitly authorizes, scoped per access token.
+- On macOS, external and mounted network volumes require explicit file grants. Disconnects keep the configuration. A changed directory or mount identity requires renewed confirmation. These volumes are excluded from command workspaces.
 - Command execution is off by default. Windows, Linux, and macOS use a native write-restricted sandbox by default. Requests outside the sandbox require explicit approval or a valid, time-limited full-access grant for that token. Approvals can be managed locally or from a paired remote console.
 - An unavailable sandbox blocks command execution. A sandbox launch failure can trigger a fresh capability check without replaying the command. Recovery preserves the user's preference and does not restore revoked grants.
 - Access tokens are stored hash-only on disk and can be revoked per token.

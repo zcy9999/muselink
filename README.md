@@ -108,7 +108,7 @@ MuseLink 的定位是安全连接：解决 Muse 碰不到本地电脑的问题�
 | --- | --- |
 | 远程安全直连 | 无需公网固定 IP 或端口转发，默认使用 Tailscale Funnel，同时支持 Tailscale Serve（仅 Tailnet 内网、不暴露公网）与 Cloudflare 命名隧道（自有域名），灵活适配 Muse 云电脑公网与同 Tailnet 内网加密访问。 |
 | 多设备协同 | 同时接入多台 Windows / Linux / macOS 电脑；每台设备拥有独立名称、连接器与专用令牌，在 Muse 中按设备名精准点名不串台，支持在线改名与回执自动同步。 |
-| 文件授权 | 选择指定文件夹及其子目录，或从本机固定磁盘中选择授权范围，默认保护凭证与敏感系统路径。 |
+| 文件授权 | 选择指定文件夹及其子目录，或从本机固定磁盘中选择授权范围，默认保护凭证与敏感系统路径。Mac 可单独选择外置卷和已挂载的网络共享。 |
 | 远程文件工具 | 让 Muse 快速按文件名检索、列出目录、读取与写入文件及建目录，支持大文件分片读取与 `raw=1` 原生二进制直传。 |
 | 受控命令执行 | 默认关闭；按需开启后，让 Muse 远程在授权项目子目录内运行开发工具与受控 Shell（Windows 支持 PowerShell/cmd，Linux 支持 sh/bash，macOS 支持 zsh/bash/sh），运行于 Windows / Linux / macOS 写受限沙箱与三档审批体系下，并可选开启跨设备远程审批台与分档限时免审批。 |
 | 专用凭证 | 在「连接」为多个 Muse 分别创建独立专用令牌（仅落盘 SHA-256 哈希，明文一次性展示）、独立设定操作与目录子集、动态复制接入说明，支持单令牌启停/轮换/撤销与 Muse 名称自动同步，日志自动脱敏并标注调用来源。 |
@@ -129,12 +129,9 @@ MuseLink 的定位是安全连接：解决 Muse 碰不到本地电脑的问题�
 
 可用同一 Release 中的 `SHA256SUMS.txt` 校验下载文件。MuseLink 主程序及安装包尚未进行商业代码签名，Windows 可能提示未知发布者。本项目已申请 [SignPath Foundation](https://signpath.org) 免费代码签名，Windows 发布文件将由 SignPath Foundation 提供代码签名，政策见 [CODE_SIGNING_POLICY.md](./CODE_SIGNING_POLICY.md)。
 
-> **macOS 首次启动特别提示（重要）：** 由于 macOS 包尚未经过 Apple 开发者签名与公证（Notarization），从浏览器下载后首次打开会被系统 Gatekeeper 拦截。请按以下两步放行：
-> 1. 先双击尝试打开一次 `MuseLink.app`，被拦截后打开 **系统设置 → 隐私与安全性**，向下滚动到「安全性」区域点击 **仍要打开**；
-> 2. 若在 macOS Sequoia（15+）上仍提示「已损坏，无法打开」，在终端执行一次清除下载隔离属性命令后即可正常打开：
->    ```bash
->    xattr -dr com.apple.quarantine /Applications/MuseLink.app
->    ```
+> **Mac 首次安装与升级** 核对校验和后，把 DMG 中或 ZIP 解压出的 MuseLink.app 拖入「应用程序」。升级时先从菜单栏退出 MuseLink，再替换原位置的应用，保留用户数据目录。重开后核对偏好、令牌列表与文件权限。应用内只提醒并跳转下载。
+> Universal 包仅有 ad hoc 签名，未经 Developer ID 签名和 Apple 公证。首次打开或升级后，Gatekeeper 可能拦截。仅在确认来源可信且系统提供选项时，到「系统设置 → 隐私与安全性」（旧版「系统偏好设置 → 安全性与隐私」）点「仍要打开」。若提示损坏或恶意软件，请停止打开并重新核验来源，切勿关闭安全检查。
+> 二进制最低目标为 Intel 10.13、Apple Silicon 11.0。旧系统的界面取决于系统 WebKit，10.13–10.15 尽力适配，未逐版实测。
 > （如更偏好完全本地编译，也可参考下方 [从源码构建 → macOS](#macos)；Linux 同样支持 [从源码构建 → Linux](#linux)。）
 
 ## 使用指南
@@ -142,7 +139,7 @@ MuseLink 的定位是安全连接：解决 Muse 碰不到本地电脑的问题�
 默认连接方式需要安装 [Tailscale](https://tailscale.com/download) 并登录。
 
 1. 在「概览」或「连接」点击「开始指引」。
-2. 选择要授权的文件夹或磁盘。磁盘模式默认选中所有可用的本机固定磁盘，展开下拉框即可调整。
+2. 选择要授权的文件夹或磁盘。在 Mac 上，先在访达挂载外置盘或网络共享。从文件夹切换为磁盘授权时，先勾选目标磁盘，确认操作范围并保存。只共享外置盘时，不要勾选系统磁盘。
 3. 生成 Muse 专用令牌并准备好所选连接方式：Funnel 按指引授权公网入口，Serve 需确认运行 Muse 的云电脑已加入同一 Tailnet，Cloudflare 在「连接」页配置域名与命名隧道；随后开启连接并验证入口。
 4. 保存这台电脑的设备名称，再把接入说明发给 Muse。确认 Muse 使用该名称创建或更新连接器，把专用令牌粘贴到 Muse 发来的安全卡片。
 5. 在授权范围内挑一份无敏感内容的文件试读，核对 Muse 返回的内容。
@@ -159,12 +156,16 @@ MuseLink 的定位是安全连接：解决 Muse 碰不到本地电脑的问题�
 
 **局部清理** 会处理所有已删除 Muse 的访问日志及归档，当前筛选不限制清理范围。只有能核实令牌表时才可清理。停用或轮换令牌、只有名称的旧记录、系统审计和运行日志均保留。若有文件未能替换，可检查提示后重试。
 
+**Mac 文件权限** 打开失败时检查路径和当前账户权限，遇到隐私限制时只授予所需文件夹权限，再点「重新检测」。通知不可用时可从菜单栏打开审批。
+
+外置盘、移动存储和网络卷需挂载到 `/Volumes`。通过 `/agent/v1` 按授权搜索、列出和读写文件，不支持作为命令工作目录。断线保留设置，重挂后核对卷和目录身份，无法匹配时暂停访问。确认来源后点「重新选择」并选回同一位置，位置变更请移除旧项后重新添加。网络卷重挂或重启后可能需要再次确认。已保存的卷离线时，跨卷搜索会标明缺失范围。重新确认同一路径的新目录后，需要重新开启受影响令牌的限时免审批。
+
 **Windows 混合搜索** 同时搜索本地与 SMB 时，按修改时间从新到旧分页，同一时间按根别名和相对路径排序。用原查询和一次性 `next_cursor` 续取。扫描中按 `retry_after_ms` 重试首屏，共享离线时检查 `scopes` 中的缺失范围。游标最多保留 5 分钟，权限或索引变化、游标失效时返回 409，请从头搜索。
 
 ## 权限与连接边界
 
 - **文件与敏感路径保护**：Muse 的操作受已保存的授权范围和当前系统账户权限约束。目录选择按文件系统目录对象去重，大小写敏感卷上同名异大小写的目录可分别授权。默认排除凭证私钥目录、含令牌配置与浏览器凭证库（如 `~/.muse-bridge`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.docker`、`~/.kube`、`~/.azure`、gcloud、`~/.npmrc`、`~/.pypirc`、macOS `~/Library/Keychains` 及 Chrome / Edge / Firefox 凭证容器），并对系统目录、启动项、Shell Profile、`.gitconfig` 与程序自身目录（含 macOS `.app` 包）启用默认写保护；文件读取与原子写入通过已校验的内核句柄完成。Windows 文件夹模式与管理本机磁盘模式均支持授权局域网 SMB/UNC 网络共享目录（映射盘符自动归一化为规范 UNC 路径，仅开放文件读写与按需搜索，禁止命令执行，不纳入 Everything 持续监控，单根离线时仅该网络目录返回 503 而不阻塞启动或影响本机磁盘；注意 SMB 客户端无法检测共享服务器端的符号链接或阻止共享主机侧并发修改）。
-- **每工作区独立写受限沙箱**：命令执行支持 Windows、Linux 与 macOS 且默认关闭，需在「文件权限」开启并至少授权一个可读写的项目范围后才会向 Muse 公布命令工具（开启后请重新复制接入说明发给 Muse）。Windows 采用 `CreateRestrictedToken(WRITE_RESTRICTED)` + 每工作区 SHA-256 派生 SID + `JobObject` 硬限制，锁定工作区内 `.git/hooks` 与 `.git/config` 不可写并在运行期间以不可继承守卫句柄阻止重命名/删除 `.git` 及 hooks（注意受限令牌仍含 `Everyone`/`RESTRICTED` SID，对二者可写的位置同样可写）；Linux 优先采用 `bubblewrap`（只读根文件系统、仅工作区与隔离临时目录可写、`--unshare-pid --die-with-parent`、锁死 `.git/hooks` 只读并遮蔽 `~/.muse-bridge` / `~/.ssh` 等敏感目录），在未装 `bwrap` 或非特权 userns 受限时自动回退至内核原生 Landlock LSM（Kernel ≥ 5.13）；macOS 基于系统内置 `/usr/bin/sandbox-exec`（Seatbelt）动态生成写受限配置（默认拒绝全盘写入、仅放行当前工作区与单任务临时目录、锁死 `.git/hooks` 不可写并禁止重命名/删除 `.git` 目录、拦截 `LaunchAgents`/`LaunchDaemons` 写入，并遮蔽 `~/.muse-bridge`、`~/.ssh`、`~/Library/Keychains` 等敏感目录）；Linux 与 macOS 均配合独立进程组（`setsid`/`killpg`）清理整棵子进程树；所有平台均禁止直接对盘符或 `/` 根目录执行、剥离内部与凭证类环境变量、沙箱不可用时严格失败收口（绝不静默降级无沙箱）。
+- **每工作区独立写受限沙箱**：命令执行支持 Windows、Linux 与 macOS 且默认关闭，需在「文件权限」开启并至少授权一个可读写的项目范围后才会向 Muse 公布命令工具（开启后请重新复制接入说明发给 Muse）。Windows 采用 `CreateRestrictedToken(WRITE_RESTRICTED)` + 每工作区 SHA-256 派生 SID + `JobObject` 硬限制，锁定工作区内 `.git/hooks` 与 `.git/config` 不可写并在运行期间以不可继承守卫句柄阻止重命名/删除 `.git` 及 hooks（注意受限令牌仍含 `Everyone`/`RESTRICTED` SID，对二者可写的位置同样可写）；Linux 优先采用 `bubblewrap`（只读根文件系统、仅工作区与隔离临时目录可写、`--unshare-pid --die-with-parent`、锁死 `.git/hooks` 只读并遮蔽 `~/.muse-bridge` / `~/.ssh` 等敏感目录），在未装 `bwrap` 或非特权 userns 受限时自动回退至内核原生 Landlock LSM（Kernel ≥ 5.13）；macOS 基于系统内置 `/usr/bin/sandbox-exec`（Seatbelt）动态生成写受限配置（默认拒绝全盘写入、仅放行当前工作区与单任务临时目录、锁死 `.git/hooks` 和 `.git/config` 不可写并禁止重命名/删除 `.git` 目录、拦截 `LaunchAgents`/`LaunchDaemons` 写入，并遮蔽 `~/.muse-bridge`、`~/.ssh`、`~/Library/Keychains` 等敏感目录）；Linux 与 macOS 均配合独立进程组（`setsid`/`killpg`）清理整棵子进程树；所有平台均禁止直接对盘符或 `/` 根目录执行、剥离内部与凭证类环境变量、沙箱不可用时严格失败收口（绝不静默降级无沙箱）。
   - 沙箱检测失败时，命令执行会暂停。可在「文件权限」中重新检测，或重启 MuseLink。检测通过后，只有原先开启的命令执行会自动恢复。
   - 启动、重新开启和手动重检会更新沙箱检测缓存。明确的沙箱启动故障会触发重检，普通命令失败不会触发，也不会自动重跑命令。检测失败时暂停执行，恢复后沿用开关偏好，已收回的授权仍然失效。
 - **三档风险分流、跨设备远程审批与限时免审批**：
@@ -239,7 +240,7 @@ MuseLink 不接触你的 Muse 账号。它通过 Muse 官方自定义连接器�
 
 ### macOS 提示「已损坏」或被 Gatekeeper 拦截怎么办？
 
-由于 macOS 预构建包目前尚未经 Apple Developer ID 签名与公证，从浏览器下载后首次打开会被系统拦截。先双击尝试打开一次后前往 **系统设置 → 隐私与安全性** 点击 **仍要打开**；若在 macOS Sequoia（15+）仍提示已损坏，在终端执行一次 `xattr -dr com.apple.quarantine /Applications/MuseLink.app` 即可（详见 [下载与安装](#下载与安装)）。
+仅在来源可信且校验通过时使用系统提供的「仍要打开」。如提示损坏或恶意软件，请停止打开并重新核验。详见 [下载与安装](#下载与安装)。
 
 ## 从源码构建
 
@@ -301,11 +302,11 @@ pnpm -C muse-connector tauri build --bundles app --config '{"bundle":{"createUpd
 
 应用包输出在 `muse-connector/src-tauri/target/release/bundle/macos/`。如只需二进制，运行 `pnpm -C muse-connector tauri build --no-bundle`，输出为 `muse-connector/src-tauri/target/release/muse-connector`。本地界面开发同样使用 `pnpm -C muse-connector tauri dev`（与 Windows 相同的隔离配置）。
 
-**配置：** 从官网或 Mac App Store 安装 Tailscale 应用并登录即可；应用会自动发现应用包内的命令行工具（`/Applications/Tailscale.app/Contents/MacOS/Tailscale`），Homebrew 安装的 `tailscale` / `cloudflared`（`/opt/homebrew/bin`）同样会被发现。使用「管理本机磁盘（整机授权）」访问桌面、文稿或下载等受保护目录时，请在系统弹窗中点击允许，或在「系统设置 → 隐私与安全性」为 `MuseLink` 授予对应权限或「完全磁盘访问权限」。
+**配置：** 从官网或 Mac App Store 安装 Tailscale 应用并登录即可；应用会自动发现应用包内的命令行工具（`/Applications/Tailscale.app/Contents/MacOS/Tailscale`），Homebrew 安装的 `tailscale` / `cloudflared`（`/opt/homebrew/bin`）同样会被发现。桌面、文稿和下载等位置请按需授权。
 
-**沙箱命令执行：** macOS 已支持受控命令执行与跨设备远程审批（默认关闭），内置基于系统 `/usr/bin/sandbox-exec`（Seatbelt）的写受限沙箱（无需额外依赖），自动限制写入范围在授权工作区与单任务临时目录内、锁死 `.git/hooks` 并遮蔽 `~/.muse-bridge` / `~/.ssh` / `~/Library/Keychains` 等敏感目录；从访达或 Dock 启动时也会自动补全 Homebrew（`/opt/homebrew/bin`）、`/usr/local/bin`、`~/.cargo/bin` 等常见开发工具路径。
+**沙箱命令执行：** macOS 已支持受控命令执行与跨设备远程审批（默认关闭），内置基于系统 `/usr/bin/sandbox-exec`（Seatbelt）的写受限沙箱（无需额外依赖），自动限制写入范围在授权工作区与单任务临时目录内、锁死 `.git/hooks` 和 `.git/config` 并遮蔽 `~/.muse-bridge` / `~/.ssh` / `~/Library/Keychains` 等敏感目录；从访达或 Dock 启动时也会自动补全 Homebrew（`/opt/homebrew/bin`）、`/usr/local/bin`、`~/.cargo/bin` 等常见开发工具路径。
 
-**提示：** macOS 预构建包目前未签名、未公证，从浏览器下载后首次打开会被 Gatekeeper 拦截（请按上方「下载与安装」中的两步指引放行），也可直接按本节步骤本地从源码构建。
+二进制最低目标为 Intel 10.13、Apple Silicon 11.0。旧系统的界面取决于系统 WebKit，10.13–10.15 尽力适配，未逐版实测。
 
 ## 社区
 

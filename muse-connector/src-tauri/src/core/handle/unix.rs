@@ -284,6 +284,13 @@ pub(super) fn open_root(target: &Resolved) -> Result<File, Error> {
         open_path_absolute(&target.root, true)?
     };
     verify_root(&file, &target.root)?;
+    #[cfg(target_os = "macos")]
+    if let Some(expected) = &target.binding
+        && crate::core::volumes::Binding::from_file(&file, &target.requested_root).as_ref()
+            != Ok(expected)
+    {
+        return Err(Error::Changed);
+    }
     Ok(file)
 }
 
@@ -313,6 +320,10 @@ fn traverse(root: &File, path: &Path, final_directory: bool) -> Result<File, Err
     for (index, name) in names.into_iter().enumerate() {
         let directory = index < last || final_directory;
         current = open_at(&current, name, directory)?;
+        #[cfg(target_os = "macos")]
+        if !crate::core::volumes::same_volume(root, &current) {
+            return Err(Error::Changed);
+        }
     }
     if !final_directory {
         let st = fstat(&current)?;
@@ -463,7 +474,12 @@ fn open_or_create_directory(parent: &File, name: &OsStr) -> Result<File, Error> 
 fn ensure_directory(target: &Resolved, path: &Path) -> Result<File, Error> {
     let mut current = open_root(target)?;
     for name in normal_components(path)? {
-        current = open_or_create_directory(&current, name)?;
+        let next = open_or_create_directory(&current, name)?;
+        #[cfg(target_os = "macos")]
+        if !crate::core::volumes::same_volume(&current, &next) {
+            return Err(Error::Changed);
+        }
+        current = next;
     }
     Ok(current)
 }
@@ -549,15 +565,22 @@ pub(crate) fn write_with(
         Err(error) => return Err(error),
     };
 
-    let (temp_name, mut temp) = private_temp(&directory)?;
-    let temp_stat = fstat(&temp)?;
-    let staged = || {
-        fstatat_name(&directory, OsStr::new(&temp_name))
-            .is_ok_and(|s| s.st_dev == temp_stat.st_dev && s.st_ino == temp_stat.st_ino)
+    let (temp_name, temp) = private_temp(&directory)?;
+    // Keep ownership of the original file even if the writer replaces its
+    // &mut File. macOS exFAT can reassign file IDs on allocation, chmod or
+    // rename. Compare each directory entry to the live handle at that step.
+    let matches_temp = |entry: &OsStr| {
+        let Ok(current) = fstat(&temp) else {
+            return false;
+        };
+        is_reg(current.st_mode)
+            && fstatat_name(&directory, entry).is_ok_and(|s| {
+                is_reg(s.st_mode) && s.st_dev == current.st_dev && s.st_ino == current.st_ino
+            })
     };
 
     let result = (|| {
-        write_body(&mut temp)?;
+        write_body(&mut temp.try_clone()?)?;
         temp.sync_all()?;
         revalidate_directory(target, parent_path, &directory)?;
 
@@ -570,10 +593,13 @@ pub(crate) fn write_with(
             (None, Err(Error::Missing)) => 0o666 & !current_umask(),
             _ => return Err(Error::Changed),
         };
-        if !staged() {
+        if !matches_temp(OsStr::new(&temp_name)) {
             return Err(Error::Changed);
         }
         fchmod(&temp, final_mode)?;
+        if !matches_temp(OsStr::new(&temp_name)) {
+            return Err(Error::Changed);
+        }
 
         let c_temp = cstring(OsStr::new(&temp_name))?;
         let c_final = cstring(name)?;
@@ -589,15 +615,14 @@ pub(crate) fn write_with(
             return Err(last_error());
         }
 
-        let final_st = fstatat_name(&directory, name).map_err(|_| Error::Changed)?;
-        if temp_stat.st_dev != final_st.st_dev || temp_stat.st_ino != final_st.st_ino {
+        if !matches_temp(name) {
             return Err(Error::Changed);
         }
         revalidate_directory(target, parent_path, &directory)?;
         Ok(())
     })();
 
-    if result.is_err() && staged() {
+    if result.is_err() && matches_temp(OsStr::new(&temp_name)) {
         let _ = unlink_at(&directory, OsStr::new(&temp_name));
     }
     result
@@ -638,6 +663,28 @@ mod tests {
 
     fn file_mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn swapped_staging_entry_cannot_be_committed_or_removed() {
+        let fixture = Fixture::new();
+        let target = fixture.target("note");
+        std::fs::write(&target.path, b"original").unwrap();
+        let mut replacement = PathBuf::new();
+        let result = write_with(&target, |writer| {
+            writer.write_all(b"new")?;
+            replacement = std::fs::read_dir(&fixture.0)?
+                .flatten()
+                .find(|entry| entry.file_name().to_string_lossy().starts_with(".muse-"))
+                .unwrap()
+                .path();
+            std::fs::rename(&replacement, fixture.0.join("moved"))?;
+            *writer = File::create(&replacement)?;
+            writer.write_all(b"other")
+        });
+        assert!(matches!(result, Err(Error::Changed)));
+        assert_eq!(std::fs::read(&target.path).unwrap(), b"original");
+        assert_eq!(std::fs::read(replacement).unwrap(), b"other");
     }
 
     #[test]
@@ -692,6 +739,8 @@ mod tests {
             path: outside.join("note.txt"),
             requested_root: fixture.0.clone(),
             requested_relative: PathBuf::from("note.txt"),
+            #[cfg(target_os = "macos")]
+            binding: None,
             reject_reparse: true,
         };
         assert!(matches!(read(&target), Err(Error::Changed)));

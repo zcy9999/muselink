@@ -33,6 +33,8 @@ pub(crate) struct Resolved {
     #[allow(dead_code)]
     pub(crate) requested_root: PathBuf,
     pub(crate) requested_relative: PathBuf,
+    #[cfg(target_os = "macos")]
+    pub(crate) binding: Option<super::volumes::Binding>,
     pub(crate) reject_reparse: bool,
 }
 
@@ -139,6 +141,8 @@ pub(crate) fn resolve(
             path: target_canon,
             requested_root: base.clone(),
             requested_relative,
+            #[cfg(target_os = "macos")]
+            binding: None,
             reject_reparse: false,
         })
     } else {

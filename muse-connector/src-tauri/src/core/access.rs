@@ -67,6 +67,9 @@ pub struct AccessPolicy {
     pub roots: BTreeMap<String, PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub network_roots: BTreeMap<String, PathBuf>,
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) bindings: BTreeMap<PathBuf, super::volumes::Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_grants: Option<BTreeMap<String, FolderGrant>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +88,8 @@ impl AccessPolicy {
         Self {
             mode: ScopeMode::Folders,
             roots: config.roots.clone(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: None,
             disks: None,
@@ -362,6 +367,21 @@ impl AccessPolicy {
             })?;
 
         for (alias, path) in &self.roots {
+            #[cfg(target_os = "macos")]
+            if development_home.is_none()
+                && is_valid_root_alias(alias)
+                && is_directory_path(path)
+                && !is_drive_root(path)
+                && !protected_path(path, protected)
+                && ((allow_offline_network
+                    && (self.bindings.contains_key(path) || super::volumes::external(path)))
+                    || saved.is_some_and(|p| {
+                        p.roots.get(alias) == Some(path)
+                            && p.bindings.get(path) == self.bindings.get(path)
+                    }))
+            {
+                continue;
+            }
             validate_root_entry(
                 alias,
                 path,
@@ -390,7 +410,7 @@ impl AccessPolicy {
         operation: Operation,
         local_roots: &BTreeMap<String, PathBuf>,
     ) -> Option<BTreeMap<String, PathBuf>> {
-        match self.grant(operation) {
+        let roots = match self.grant(operation) {
             GrantScope::Folders => Some(
                 self.roots
                     .iter()
@@ -412,7 +432,28 @@ impl AccessPolicy {
                 Some(combined)
             }
             _ => None,
+        };
+        #[cfg(target_os = "macos")]
+        let roots = roots.map(|mut roots| {
+            roots.retain(|_, path| self.available(path));
+            roots
+        });
+        roots
+    }
+
+    #[cfg(target_os = "macos")]
+    fn available(&self, path: &Path) -> bool {
+        use super::volumes;
+        if let Some(binding) = self.bindings.get(path) {
+            // Never block the main thread on an SMB request during status polling.
+            if binding.network {
+                return binding.still_mounted(path);
+            }
+            // A network share may have taken the old local disk's mount point.
+            return !volumes::network(path)
+                && volumes::status(self, path) == volumes::Status::Online;
         }
+        !volumes::external(path)
     }
 
     fn permits_root(&self, alias: &str, operation: Operation) -> bool {
@@ -420,7 +461,7 @@ impl AccessPolicy {
             GrantScope::AllLocal => self
                 .disks
                 .as_ref()
-                .is_none_or(|disks| disks.contains(alias)),
+                .map_or(!alias.starts_with("vol-"), |disks| disks.contains(alias)),
             GrantScope::Folders => self.permits_folder(alias, operation),
             GrantScope::Off => false,
         }
@@ -446,7 +487,21 @@ impl AccessPolicy {
         alias: &str,
         relative: &str,
     ) -> Result<path_guard::Resolved, &'static str> {
-        match self.grant(operation) {
+        #[cfg(target_os = "macos")]
+        if let Some(root) = match self.grant(operation) {
+            GrantScope::Folders if self.permits_folder(alias, operation) => self.roots.get(alias),
+            GrantScope::AllLocal if self.permits_root(alias, operation) => local_roots.get(alias),
+            _ => None,
+        } {
+            use super::volumes;
+            if root.join(relative) == Path::new("/Volumes")
+                || volumes::mounted(root) != volumes::mounted(&root.join(relative))
+                || !self.available(root)
+            {
+                return Err(ERR_NOT_AUTHORIZED);
+            }
+        }
+        let resolved = match self.grant(operation) {
             GrantScope::Folders => {
                 let root = self.roots.get(alias).ok_or(path_guard::ERR_UNKNOWN_ROOT)?;
                 if !self.permits_folder(alias, operation) {
@@ -467,7 +522,27 @@ impl AccessPolicy {
                 }
             }
             _ => Err(ERR_NOT_AUTHORIZED),
-        }
+        }?;
+        #[cfg(target_os = "macos")]
+        let resolved = {
+            use super::volumes;
+            let mut result = resolved;
+            let root = &result.requested_root;
+            if volumes::mounted(root) != volumes::mounted(&result.path)
+                || result.path.starts_with("/System/Volumes/Data/Volumes")
+                || (volumes::external(root) && !self.bindings.contains_key(root))
+            {
+                return Err(ERR_NOT_AUTHORIZED);
+            }
+            if let Some(binding) = self.bindings.get(root) {
+                if volumes::status(self, root) != volumes::Status::Online {
+                    return Err(ERR_NOT_AUTHORIZED);
+                }
+                result.binding = Some(binding.clone());
+            }
+            result
+        };
+        Ok(resolved)
     }
 }
 
@@ -746,6 +821,14 @@ fn long_path_spelling(path: &Path) -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn file_only(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if super::volumes::external(path) {
+        return true;
+    }
+    is_network_path(path)
+}
+
 #[cfg(windows)]
 pub(crate) fn is_network_path(path: &Path) -> bool {
     use std::path::{Component, Prefix};
@@ -756,7 +839,12 @@ pub(crate) fn is_network_path(path: &Path) -> bool {
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn is_network_path(path: &Path) -> bool {
+    super::volumes::network(path)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
 }
@@ -871,6 +959,10 @@ pub(crate) fn is_drive_root(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
+        #[cfg(target_os = "macos")]
+        if path.parent() == Some(Path::new("/Volumes")) || path == Path::new("/Volumes") {
+            return true;
+        }
         path == Path::new("/")
     }
 }
@@ -996,6 +1088,13 @@ fn valid_disk_alias(alias: &str, development: bool) -> bool {
     if development {
         return alias == "test-disk";
     }
+    #[cfg(target_os = "macos")]
+    if alias
+        .strip_prefix("vol-")
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return true;
+    }
     alias == UNIX_ROOT_ALIAS
         || alias
             .strip_prefix("drive-")
@@ -1084,6 +1183,8 @@ mod tests {
         let policy = AccessPolicy {
             mode: ScopeMode::Full,
             roots: BTreeMap::from([("shared".into(), shared.clone())]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: None,
             disks: None,
@@ -1144,6 +1245,8 @@ mod tests {
                 ("input".into(), input.clone()),
                 ("output".into(), output.clone()),
             ]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: Some(BTreeMap::from([
                 (
@@ -1360,6 +1463,8 @@ mod tests {
                 ("local-a".into(), local_a.clone()),
                 ("orders".into(), offline_unc.clone()),
             ]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: None,
             disks: None,
@@ -1403,6 +1508,8 @@ mod tests {
         let mut policy = AccessPolicy {
             mode: ScopeMode::Full,
             roots: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::from([("orders".into(), unc.clone())]),
             folder_grants: None,
             disks: Some(["drive-d".into()].into()),
@@ -1471,6 +1578,8 @@ mod tests {
                 ("valid".into(), valid_dir.clone()),
                 ("stale".into(), missing_dir),
             ]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: Some(BTreeMap::from([
                 (
@@ -1508,6 +1617,8 @@ mod tests {
         let mut full_with_bad_net = AccessPolicy {
             mode: ScopeMode::Full,
             roots: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::from([("bad".into(), home.join("valid"))]),
             folder_grants: None,
             disks: Some(["drive-c".into()].into()),
@@ -1529,6 +1640,8 @@ mod tests {
                 ("valid".into(), valid_dir),
                 ("secret".into(), protected_dir.clone()),
             ]),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: BTreeMap::new(),
             folder_grants: None,
             disks: None,

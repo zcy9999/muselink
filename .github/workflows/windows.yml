@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - "codex/**"
+      - "fix/**"
+      - "feat/**"
   pull_request:
   workflow_dispatch:
 
@@ -137,6 +139,10 @@ jobs:
 
       - name: Build frontend
         run: pnpm -C muse-connector build
+
+      - name: Smoke test production assets in the system WKWebView
+        if: runner.os == 'macOS'
+        run: swift muse-connector/tests/webkit-smoke.swift "$PWD/muse-connector/dist"
 
       - name: Run Rust tests on ${{ matrix.os }}
         run: cargo test --manifest-path muse-connector/src-tauri/Cargo.toml --locked

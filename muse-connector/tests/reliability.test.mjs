@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { test, before, after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 
 const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let browser;
@@ -35,12 +35,22 @@ before(async () => {
   for (const file of ["index.html", "app.js", "app.css"]) {
     assets.set("/approval/" + file, await readFile(resolve(projectDir, "src-tauri/src/core/remote_approval_assets/" + file)));
   }
-  browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" });
+  browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" });
 });
 after(async () => browser?.close());
 
 async function setup(t, remote = false, patch = {}) {
   const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 720, height: 680 } });
+  // Remote approval assets run outside the desktop WebView.
+  const legacy = !remote && (patch.legacy || process.env.LEGACY_WEBKIT === "1");
+  if (legacy) await page.addInitScript(() => {
+    delete Object.fromEntries;
+    delete Promise.allSettled;
+    delete Array.prototype.flatMap;
+    delete window.IntersectionObserver;
+    delete window.ResizeObserver;
+    delete window.queueMicrotask;
+  });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(10000);
@@ -50,7 +60,12 @@ async function setup(t, remote = false, patch = {}) {
   });
   await page.route("**/*", route => {
     const path = new URL(route.request().url()).pathname;
-    const body = assets.get(path);
+    let body = assets.get(path);
+    if (legacy && path.endsWith(".css")) {
+      body = String(body).replace("@supports not (color: oklch(0% 0 0))", "@media all")
+        .replaceAll("@layer ", "@unsupported ").replaceAll("not (translate: 1px)", "(display: block)")
+        .replaceAll("translate:var(", "unused:var(").replaceAll(/(:[^{};]*?)dvh/g, "$1unsupported");
+    }
     if (!body) return route.abort();
     const contentType = path.endsWith(".png") ? "image/png" : path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "text/javascript" : "text/html";
     return route.fulfill({ contentType: contentType + "; charset=utf-8", body });
@@ -319,13 +334,13 @@ test("empty folder draft, cancelled picker and last disk do not narrow the displ
   await uncheck("C:");
   await page.getByText(/未更改磁盘授权/).waitFor();
   assert.equal((await calls()).length, 2);
-  assert.equal(await disks.innerText(), "C:");
+  assert.equal((await disks.innerText()).trim(), "C:");
   await update({ fail: true, path: "/qa/project" });
   await page.locator('input[value="folders"]').click();
   await page.locator("#add-directory").click();
   await page.getByText(/当前仍生效的范围.*C:/).waitFor();
   await page.getByText("恢复已保存设置").click();
-  assert.equal(await disks.innerText(), "C:");
+  assert.equal((await disks.innerText()).trim(), "C:");
 });
 
 test("failed sandbox probe disables effective controls and offers a recovery path", async t => {
@@ -480,7 +495,7 @@ test("missing Muse requires explicit reselection and legacy names cannot match I
   await page.evaluate(logs => { window.batches.audit = logs; }, [log(1), log(2, "B"), log(3, null)]);
   await update({ open: true, filter: "id:gone" });
   await page.getByText("当前筛选的 Muse 已移除", { exact: true }).waitFor();
-  assert.equal(await page.locator("#export-token").innerText(), "已移除的 Muse");
+  assert.equal((await page.locator("#export-token").innerText()).trim(), "已移除的 Muse");
   assert(await page.getByRole("button", { name: "导出 (0)" }).isDisabled());
   await page.locator("#export-token").click();
   await page.getByText("已删除（历史记录）", { exact: true }).waitFor();
@@ -794,8 +809,10 @@ test("desktop announces grant transitions once despite host clock skew and timer
   });
   await tick(2000);
   await tick(542000);
+  await page.waitForFunction(() => window.changes.length >= 1);
   await tick(543000);
   await tick(544000, false);
+  await page.waitForFunction(() => window.changes.length >= 2);
   const changes = await page.evaluate(() => window.changes);
   assert.equal(changes.length, 2);
   assert.match(changes[0], /授权将在一分钟内结束/);
@@ -857,4 +874,132 @@ test("a conflicting grant response requires fresh consent and never retries the 
   assert(!(await ack.isChecked()));
   assert(await confirm.isDisabled());
   assert.equal(await page.evaluate(() => window.attempts), 1);
+});
+
+test("old WebKit capability simulation keeps the dark dialog scrollable at minimum size", async t => {
+  const { page } = await setup(t, false, { legacy: true });
+  await page.setViewportSize({ width: 480, height: 400 });
+  await page.locator("#auto-exec-switch").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(0, 0, 0)");
+  const rect = await dialog.boundingBox();
+  assert(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 481 && rect.y + rect.height <= 401, JSON.stringify(rect));
+  assert(await dialog.locator(".overflow-y-auto").first().evaluate(node => { node.scrollTop = 300; return node.scrollTop > 0; }));
+  await page.keyboard.press("Tab");
+  assert(await dialog.evaluate(node => node.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+});
+
+test("macOS distinguishes account and privacy errors, rechecks, and requires the selected folder", async t => {
+  const path = "/qa/one";
+  const { page, update, calls } = await setup(t, false, { profile: "production",
+    health: { labels: {}, states: { [path]: "account", "/qa/two": "missing" } } });
+  await page.getByText(/当前账户的文件夹权限/).waitFor();
+  assert.equal(await page.getByText("打开隐私设置").count(), 0);
+  const retry = page.getByRole("button", { name: "重新检测", exact: true }).first();
+  await update({ health: { labels: {}, states: { [path]: "privacy" } } });
+  await retry.click();
+  await page.getByText("打开隐私设置").click();
+  assert.equal((await calls()).at(-1).args.tool, "macos_files");
+  const pick = page.getByRole("button", { name: "重新选择 " + path });
+  await update({ path: { path: "/qa/other", proof: {} } });
+  await pick.click();
+  assert(!(await calls()).some(c => c.command === "save_file_access"));
+  await update({ path: { path, proof: { object: "42" } } });
+  await pick.click();
+  const saved = (await calls()).find(c => c.command === "save_file_access").args.policy;
+  assert.deepEqual(saved.bindings, { [path]: { object: "42" } });
+  assert.equal(saved.roots.one, path);
+});
+
+test("macOS mounted volumes need explicit selection, keep offline labels and require a native confirmation", async t => {
+  const id = "vol-" + "a".repeat(32);
+  const path = "/Volumes/QA";
+  const { page, calls, update } = await setup(t, false, { profile: "production", drives: ["root",id],
+    health: { labels: { [id]: path }, states: {} }, path: { path, proof: { object: "2" } },
+    file_access: { mode: "full", roots: {}, search: "all_local", read: "all_local", write: "off" } });
+  await page.getByRole("button", { name: "选择磁盘" }).click();
+  assert.equal(await page.getByText(/完全磁盘访问/).count(), 0);
+  const option = page.getByRole("menuitemcheckbox", { name: path });
+  await option.waitFor();
+  assert.equal(await option.getAttribute("aria-checked"), "false");
+  await option.click();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => window.calls.some(c => c.command === "save_file_access"));
+  const saved = (await calls()).find(c => c.command === "save_file_access").args.policy;
+  assert.deepEqual(saved.disks, ["root",id]);
+  assert.equal(saved.write, "off");
+  assert.equal(saved.bindings[path].object, "2");
+  await update({ drives: ["root"], health: { labels: { [id]: path }, states: { [path]: "offline" } } });
+  await page.getByRole("button", { name: "重新检测", exact: true }).first().click();
+  await page.getByText(/卷未连接/).waitFor();
+  assert.equal((await calls()).filter(c => c.command === "save_file_access").length, 1);
+});
+
+test("Mac switching to a volume alone never grants the system disk, even on cancellation or failure", async t => {
+  const id = "vol-" + "b".repeat(32);
+  const path = "/Volumes/QA";
+  const { page, calls, update } = await setup(t, false, { profile: "production", drives: ["root", id],
+    health: { labels: { [id]: path }, states: {} } });
+  await page.locator('input[value="full"]').click();
+  const save = page.getByRole("button", { name: "保存授权", exact: true });
+  await save.waitFor({ timeout: 2500 });
+  assert(await save.isDisabled());
+  await page.getByRole("button", { name: "选择磁盘" }).click();
+  const system = page.getByRole("menuitemcheckbox", { name: /系统根目录/ });
+  assert.equal(await system.getAttribute("aria-checked"), "false");
+  await page.getByRole("menuitemcheckbox", { name: path }).click();
+  await page.keyboard.press("Escape");
+  assert.equal((await calls()).length, 0);
+  assert(await save.isDisabled());
+  await page.getByText("对所选范围启用搜索、读取和写入", { exact: true }).click();
+  await save.click();
+  assert(!(await calls()).some(c => c.command === "save_file_access"));
+  await update({ path: { path, proof: { object: "1" } }, fail: true });
+  await save.click();
+  await page.getByText("save failed").waitFor();
+  await update({ path: { path, proof: { object: "2" } }, fail: false });
+  await save.click();
+  const writes = (await calls()).filter(c => c.command === "save_file_access");
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes.map(c => c.args.policy.disks), [[id], [id]]);
+  assert.equal(writes[1].args.policy.bindings[path].object, "2");
+  assert.equal(writes[1].args.edit.enable_all_operations, true);
+});
+
+test("Mac respects distinct case-sensitive folders and reserves disk aliases", async t => {
+  const { page, calls, update } = await setup(t, false, { profile: "production",
+    health: { labels: {}, states: {} }, path: { path: "/qa/One", proof: { object: "3" } } });
+  await page.locator("#add-directory").click();
+  const writes = async () => (await calls()).filter(c => c.command === "save_file_access");
+  assert.equal((await writes()).length, 1);
+  assert.equal((await writes())[0].args.policy.roots.One, "/qa/One");
+  await update({ path: { path: "/qa/root", proof: { object: "4" } } });
+  await page.locator("#add-directory").click();
+  const latest = (await writes()).at(-1).args.policy;
+  assert.equal(latest.roots.root, undefined);
+  assert.equal(latest.roots["root-2"], "/qa/root");
+  assert.deepEqual(Object.keys(latest.bindings), ["/qa/root"]);
+});
+
+test("Mac discards stale online status on probe failure and tolerates a late reply", async t => {
+  const { page, update } = await setup(t, false, { profile: "production",
+    health: { labels: {}, states: { "/qa/one": "online" } } });
+  const status = page.getByText("在线", { exact: true });
+  await status.waitFor();
+  await page.evaluate(() => {
+    const ipc = window.__TAURI_INTERNALS__, original = ipc.invoke;
+    ipc.invoke = (command, args) => command !== "macos_access_status" ? original(command, args)
+      : new Promise((resolve, reject) => { (window.probes ??= []).push({ resolve, reject }); });
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    window.probes[1].reject(new Error("disconnected"));
+  });
+  await page.locator("#setup-file-access").getByText("检查未通过，请重试").waitFor();
+  assert.equal(await status.count(), 0);
+  await page.evaluate(() => window.probes[0].resolve({ labels: {}, states: { "/qa/one": "online" } }));
+  await update({});
+  assert.equal(await status.count(), 0);
 });

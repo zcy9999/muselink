@@ -218,6 +218,30 @@ async fn save_file_access(
 }
 
 #[tauri::command]
+async fn macos_access_status(state: tauri::State<'_, Services>) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    if !state.profile.is_development() {
+        let policy = state.saved_access();
+        return tauri::async_runtime::spawn_blocking(move || {
+            use core::volumes;
+            let mut labels = volumes::disks();
+            let states =
+                volumes::probe_paths(&policy, policy.roots.values().chain(policy.bindings.keys()));
+            for path in states.keys() {
+                if core::access::is_drive_root(path) {
+                    labels.insert(volumes::alias(path), path.clone());
+                }
+            }
+            json!({"labels":labels,"states":states})
+        })
+        .await
+        .map_err(|e| e.to_string());
+    }
+    let _ = state;
+    Ok(json!({"labels":{},"states":{}}))
+}
+
+#[tauri::command]
 async fn list_local_disks(state: tauri::State<'_, Services>) -> Result<Vec<String>, String> {
     let controller = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || controller.local_disk_aliases())
@@ -650,10 +674,12 @@ fn set_autostart(
 }
 #[tauri::command]
 async fn pick_directory(
+    expected: Option<String>,
+    volume: Option<bool>,
     existing: Option<Vec<std::path::PathBuf>>,
     app: tauri::AppHandle,
     state: tauri::State<'_, Services>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Value>, String> {
     let profile = state.profile.clone();
     let language = state.desktop_state().language;
     tauri::async_runtime::spawn_blocking(move || {
@@ -663,6 +689,26 @@ async fn pick_directory(
             "Muse がアクセスできるフォルダーを選択",
             "Muse가 접근할 수 있는 폴더 선택",
         ));
+        if let Some(path) = expected.filter(|_| !profile.is_development()) {
+            let title = if volume.unwrap_or_default() {
+                profile::msgf(
+                    "选择卷 {} 以确认文件授权",
+                    "Select volume {} to confirm file access",
+                    "ボリューム {} を選択してアクセスを許可",
+                    "파일 접근을 허용하려면 볼륨 {} 선택",
+                    &[&path],
+                )
+            } else {
+                profile::msgf(
+                    "重新选择 {} 以沿用原有授权",
+                    "Select {} again to apply existing permissions",
+                    "{} を再選択して既存の権限を適用",
+                    "기존 권한을 적용하려면 {} 다시 선택",
+                    &[&path],
+                )
+            };
+            dialog = dialog.set_title(title).set_directory(path);
+        }
         if profile.onboarding_qa {
             dialog = dialog.set_directory(profile.home.join("files"));
         }
@@ -680,7 +726,10 @@ async fn pick_directory(
                 let selected = core::access::normalize_network_root(&selected);
                 // Preserve existing spelling when re-selecting the same directory object;
                 // leave inaccessible/reparse selections intact so policy validation reports the exact reason.
-                let path = if core::access::is_network_path(&selected) {
+                let path = if cfg!(target_os = "macos") && core::access::is_network_path(&selected)
+                {
+                    selected
+                } else if core::access::is_network_path(&selected) {
                     let needle = selected.to_string_lossy().to_lowercase();
                     existing
                         .unwrap_or_default()
@@ -704,7 +753,13 @@ async fn pick_directory(
                         Err(_) => selected,
                     }
                 };
-                Ok(path.to_string_lossy().into_owned())
+                #[cfg(target_os = "macos")]
+                if !profile.is_development() {
+                    let proof = core::volumes::Binding::read(&path)
+                        .map_err(|s| core::volumes::message(&path, s))?;
+                    return Ok(json!({"path": path, "proof": proof}));
+                }
+                Ok(json!(path.to_string_lossy()))
             })
             .transpose()
     })
@@ -1021,6 +1076,8 @@ async fn export_logs(
             root,
             requested_root: parent.to_owned(),
             requested_relative: name.into(),
+            #[cfg(target_os="macos")]
+            binding: None,
             reject_reparse: true,
         };
         core::handle::write_with(&target, |file| {
@@ -1401,8 +1458,15 @@ fn open_tool_setup(tool: String, app: tauri::AppHandle) -> Result<(), String> {
                 ));
             }
         }
-        "macos_full_disk_access" if cfg!(target_os = "macos") => {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        "macos_files" if cfg!(target_os = "macos") => {
+            #[cfg(target_os = "macos")]
+            if objc2::available!(macos = 10.15) {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+            } else {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy"
+            }
+            #[cfg(not(target_os = "macos"))]
+            unreachable!()
         }
         _ => {
             return Err(profile::msg(
@@ -2045,6 +2109,13 @@ pub fn run() {
             Some(vec!["--autostart"]),
         ))
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                event,
+                tauri::WindowEvent::Focused(true) | tauri::WindowEvent::CloseRequested { .. }
+            ) {
+                tray::claim_window(window.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let _ = window.set_always_on_top(false);
                 #[cfg(target_os = "macos")]
@@ -2130,14 +2201,14 @@ pub fn run() {
                     }
                 });
             }
-            startup.spawn_supervisor();
-            startup.prewarm_file_search();
             {
                 use crate::core::exec_runtime::ApprovalEvent;
                 use crate::core::tunnel_switch::SwitchPromptEvent;
                 let handle = app.handle().clone();
                 let events = startup.clone();
-                let auto_shown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let prompt = tray::PromptWindow::default();
+                let auto_shown = prompt.clone();
+                app.manage(prompt);
                 let approval_topmost = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let has_local_prompt = |svc: &ServiceController| -> bool {
                     svc.has_pending_connection_switch()
@@ -2166,25 +2237,20 @@ pub fn run() {
                             match event {
                                 ApprovalEvent::Requested | ApprovalEvent::RemoteFallback => {
                                     if events.claim_local_prompt(event) {
-                                        if !visible {
-                                            auto_shown.store(true, Ordering::Release);
-                                        }
-                                        if let Ok(window) = tray::open_main(&main_handle) {
-                                            // Windows 后台窗口调用 SetForegroundWindow 会被系统拦截，临时置顶才能立即弹出到当前视口上方；
-                                            // macOS 同步临时允许跨 Space 显示，确保用户切到其他桌面空间时审批窗仍能立刻浮现。
-                                            #[cfg(target_os = "macos")]
-                                            let _ = window.set_visible_on_all_workspaces(true);
+                                        auto_shown.requested(visible);
+                                        if let Ok(window) = tray::present_main(&main_handle, false)
+                                        {
+                                            #[cfg(not(target_os = "macos"))]
                                             let _ = window.set_always_on_top(true);
                                             approval_topmost.store(true, Ordering::Release);
                                             let _ = window.request_user_attention(Some(
                                                 tauri::UserAttentionType::Critical,
                                             ));
-                                            let _ = window.set_focus();
                                             let _ =
                                                 window.emit("bridge-snapshot", events.snapshot());
                                         }
                                         // macOS 全屏应用 Space 会隔离其他应用的普通 NSWindow，未聚焦时补发系统通知横幅
-                                        // 确保用户即便在全屏应用中也能收到右上角提醒，点击横幅即可直达审批弹窗。
+                                        // 通知被禁用时，窗口提醒和菜单栏仍可使用。
                                         #[cfg(target_os = "macos")]
                                         if !was_focused {
                                             send_macos_prompt_notification(
@@ -2212,12 +2278,9 @@ pub fn run() {
                                                 let _ = window.set_visible_on_all_workspaces(false);
                                                 let _ = window.request_user_attention(None);
                                             }
-                                            if auto_shown.swap(false, Ordering::AcqRel)
-                                                && window.hide().is_ok()
+                                            if auto_shown.take_auto_shown() && window.hide().is_ok()
                                             {
                                                 let _ = window.emit("desktop-visibility", false);
-                                                #[cfg(target_os = "macos")]
-                                                let _ = main_handle.hide();
                                             }
                                         }
                                     }
@@ -2257,18 +2320,17 @@ pub fn run() {
                                 .unwrap_or(false);
                             match event {
                                 SwitchPromptEvent::Requested => {
-                                    if !visible {
-                                        auto_shown.store(true, Ordering::Release);
+                                    if !events.has_pending_connection_switch() {
+                                        return;
                                     }
-                                    if let Ok(window) = tray::open_main(&main_handle) {
-                                        #[cfg(target_os = "macos")]
-                                        let _ = window.set_visible_on_all_workspaces(true);
+                                    auto_shown.requested(visible);
+                                    if let Ok(window) = tray::present_main(&main_handle, false) {
+                                        #[cfg(not(target_os = "macos"))]
                                         let _ = window.set_always_on_top(true);
                                         approval_topmost.store(true, Ordering::Release);
                                         let _ = window.request_user_attention(Some(
                                             tauri::UserAttentionType::Critical,
                                         ));
-                                        let _ = window.set_focus();
                                         let _ = window.emit("bridge-snapshot", events.snapshot());
                                     }
                                     #[cfg(target_os = "macos")]
@@ -2292,12 +2354,9 @@ pub fn run() {
                                                 let _ = window.set_visible_on_all_workspaces(false);
                                                 let _ = window.request_user_attention(None);
                                             }
-                                            if auto_shown.swap(false, Ordering::AcqRel)
-                                                && window.hide().is_ok()
+                                            if auto_shown.take_auto_shown() && window.hide().is_ok()
                                             {
                                                 let _ = window.emit("desktop-visibility", false);
-                                                #[cfg(target_os = "macos")]
-                                                let _ = main_handle.hide();
                                             }
                                         }
                                     }
@@ -2316,6 +2375,10 @@ pub fn run() {
                     }));
                 }
             }
+            // Silent login launches have no window yet. Install both notifiers
+            // before the supervisor can receive its first request.
+            startup.spawn_supervisor();
+            startup.prewarm_file_search();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2331,6 +2394,7 @@ pub fn run() {
             toggle_connection,
             save_config,
             save_file_access,
+            macos_access_status,
             list_local_disks,
             clear_search_index,
             rebuild_search_index,

@@ -752,6 +752,10 @@ fn authorized_workspace_for(
             "command execution is not supported on network folders",
         ));
     }
+    #[cfg(target_os = "macos")]
+    if super::volumes::external(&resolved.path) {
+        return Err(ExecSubmitError::Forbidden(ERR_NOT_AUTHORIZED));
+    }
     if !resolved.path.is_dir() {
         return Err(ExecSubmitError::Invalid("cwd is not an existing directory"));
     }
@@ -923,9 +927,7 @@ impl ExecRuntime {
             .agent_roots(Operation::Write)
             .unwrap_or_default()
             .iter()
-            .any(|(alias, path)| {
-                !super::access::is_network_path(path) && read.get(alias) == Some(path)
-            })
+            .any(|(alias, path)| !super::access::file_only(path) && read.get(alias) == Some(path))
     }
 
     pub(crate) fn available_for(&self, principal: &AgentPrincipal) -> bool {
@@ -1750,7 +1752,17 @@ impl ExecRuntime {
     }
 
     pub(crate) fn reconcile_access(&self) {
+        self.reconcile_rebound(&[]);
+    }
+
+    pub(crate) fn reconcile_rebound(&self, rebound: &[String]) {
         let valid = |token_id: &str, root: &str, cwd: &str, key: &Path| {
+            if rebound
+                .iter()
+                .any(|alias| alias == super::agent_tokens::split_root_scope(root).0)
+            {
+                return false;
+            }
             let Some(principal) = self.access.principal_by_id(token_id) else {
                 return false;
             };
@@ -1768,10 +1780,10 @@ impl ExecRuntime {
             .timed_grants
             .keys()
             .filter(|token_id| {
-                !self
-                    .access
-                    .principal_by_id(token_id)
-                    .is_some_and(|p| self.access.principal_can_exec(&p))
+                !self.access.principal_by_id(token_id).is_some_and(|p| {
+                    !rebound.iter().any(|alias| p.allows_root(alias))
+                        && self.access.principal_can_exec(&p)
+                })
             })
             .cloned()
             .collect();
@@ -3399,6 +3411,73 @@ mod tests {
 
         let exec = ExecRuntime::new(&home, true, access.clone());
         (home, access, exec)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn same_path_reconfirmation_does_not_restore_timed_execution_consent() {
+        use crate::core::{
+            agent_tokens::{AgentTokenDraft, AgentTokenScopes},
+            volumes,
+        };
+        let (home, access, exec) = admission_fixture();
+        let path = home.join("work");
+        let mut policy = access.policy().unwrap();
+        policy
+            .bindings
+            .insert(path.clone(), volumes::Binding::read(&path).unwrap());
+        access.save(policy.clone(), false).unwrap();
+        access
+            .create_agent_token(
+                AgentTokenDraft {
+                    scopes: AgentTokenScopes {
+                        search: true,
+                        read: true,
+                        write: true,
+                        exec: true,
+                    },
+                    ..Default::default()
+                },
+                true,
+                |_| {},
+            )
+            .unwrap();
+        let view = access.agent_token_views(true).remove(0);
+        assert!(view.effective_exec);
+        exec.state.lock().unwrap().timed_grants.insert(
+            view.id.clone(),
+            TimedGrantEntry {
+                token_id: view.id.clone(),
+                token_label: "QA".into(),
+                grant_id: "fixture".into(),
+                tier: TimedGrantTier::Sandbox,
+                duration_sec: 60,
+                created_at: now_iso(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+                expires_at_ms: epoch_ms_after(Duration::from_secs(60)),
+                granted_by: "desktop".into(),
+            },
+        );
+        exec.reconcile_access();
+        assert_eq!(exec.active_timed_grants().len(), 1);
+        std::fs::rename(&path, home.join("previous")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(!access.agent_token_views(true)[0].effective_exec);
+        let mut next = policy.clone();
+        next.bindings
+            .insert(path.clone(), volumes::Binding::read(&path).unwrap());
+        let rebound = volumes::rebound_aliases(Some(&policy), &next);
+        access
+            .save_and_reconcile(next, false, || exec.reconcile_rebound(&rebound))
+            .unwrap();
+        assert!(exec.active_timed_grants().is_empty());
+        assert!(
+            access
+                .principal_for_grant(&view.id, &view.grant_version)
+                .is_none()
+        );
+        assert!(access.agent_token_views(true)[0].effective_exec);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     fn make_principal(id: &str) -> AgentPrincipal {

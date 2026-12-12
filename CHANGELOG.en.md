@@ -7,6 +7,13 @@ This changelog tracks feature updates, security hardening, and bug fixes for Mus
 ## [Unreleased]
 
 ### Fixes and improvements
+- **Mac compatibility** improves dark mode, dialogs and scrolling in small windows on older WebKit versions.
+  - Universal builds retain update alerts and manual installation. Verify the download source and checksum before opening.
+- **Folder recovery and approvals** let you recheck inaccessible folders and keep a window you opened after a remote decision.
+  - Distinguishes missing folders, offline volumes, account permissions and possible privacy restrictions. Background prompts leave focus alone.
+- **Mounted volumes on Mac** can be authorized individually. Settings survive disconnection and identity changes require confirmation.
+  - External and mounted network volumes support search and file access only. Seatbelt also protects the workspace `.git/config` against writes.
+  - You can share just an external volume. Fixed false write conflicts on exFAT and case-sensitive folder selection. Cross-volume searches flag offline scopes.
 - **Log cleanup** removes only entries linked to confirmed deleted Muses and is disabled when the token list cannot be verified.
   - Cleanup covers all deleted Muses. Name-only entries stay. After an interrupted replacement, MuseLink rebuilds the redacted cache from disk before retry.
   - Before clearing all logs, MuseLink checks both access and runtime logs and their archives.

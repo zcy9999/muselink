@@ -224,6 +224,10 @@ pub(crate) fn build_seatbelt_profile(
         let git_hooks = git_dir.join("hooks");
         lines.push(format!(
             "(deny file-write* (subpath \"{}\"))",
+            escape_sbpl(&git_dir.join("config"))
+        ));
+        lines.push(format!(
+            "(deny file-write* (subpath \"{}\"))",
             escape_sbpl(&git_hooks)
         ));
         lines.push(format!(
@@ -474,6 +478,24 @@ mod tests {
         assert!(!hook_file.exists());
 
         let git_dir = workspace.join(".git");
+        let config = git_dir.join("config");
+        std::fs::write(&config, "original").unwrap();
+        for command in [
+            "echo altered > .git/config",
+            "mv .git/config .git/other",
+            "echo altered > replacement && mv -f replacement .git/config",
+        ] {
+            let (code, _, _) = run_shell(
+                ExecMode::Sh,
+                command,
+                &workspace,
+                &temp_dir,
+                Some(&muse_home),
+                true,
+            );
+            assert_ne!(code, 0, "{command}");
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), "original");
+        }
         let git_bak = workspace.join(".git.bak");
         let (code, _, _) = run_shell(
             ExecMode::Sh,

@@ -455,6 +455,8 @@ mod tests {
             root: dir.canonicalize().unwrap(),
             requested_root: dir.clone(),
             requested_relative: "test.jsonl".into(),
+            #[cfg(target_os = "macos")]
+            binding: None,
             reject_reparse: true,
         };
         let rows = Rows {

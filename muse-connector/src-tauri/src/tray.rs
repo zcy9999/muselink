@@ -303,6 +303,56 @@ pub fn show_main(app: &AppHandle) {
 }
 
 pub(crate) fn open_main(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    claim_window(app);
+    present_main(app, true)
+}
+
+// Only windows presented automatically may disappear when a remote client
+// drains the last request. A tray click, Dock reopen or focus takes ownership.
+#[derive(Clone, Default)]
+pub(crate) struct PromptWindow(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl PromptWindow {
+    pub(crate) fn requested(&self, visible: bool) {
+        if !visible {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    fn claimed(&self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn take_auto_shown(&self) -> bool {
+        self.0.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+}
+
+#[test]
+fn remote_drain_only_hides_an_unclaimed_auto_presentation_once() {
+    let prompt = PromptWindow::default();
+    prompt.requested(true);
+    assert!(!prompt.take_auto_shown());
+    prompt.requested(false);
+    prompt.requested(true);
+    assert!(prompt.take_auto_shown());
+    assert!(!prompt.take_auto_shown());
+    prompt.requested(false);
+    prompt.clone().claimed();
+    prompt.requested(true);
+    assert!(!prompt.take_auto_shown());
+}
+
+pub(crate) fn claim_window(app: &AppHandle) {
+    if let Some(prompt) = app.try_state::<PromptWindow>() {
+        prompt.claimed();
+    }
+}
+
+pub(crate) fn present_main(
+    app: &AppHandle,
+    interactive: bool,
+) -> tauri::Result<tauri::WebviewWindow> {
     let window = if let Some(window) = app.get_webview_window("main") {
         window
     } else {
@@ -313,10 +363,30 @@ pub(crate) fn open_main(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> 
             .iter()
             .find(|window| window.label == "main")
             .expect("main window is configured");
-        tauri::WebviewWindowBuilder::from_config(app, config)?.build()?
+        tauri::WebviewWindowBuilder::from_config(app, config)?
+            .visible(false)
+            .focused(false)
+            .build()?
     };
     let state = app.state::<Services>();
     let _ = window.set_title(&state.profile.window_title(state.desktop_state().language));
+    #[cfg(target_os = "macos")]
+    if !interactive {
+        // Do not activate the app or move an existing window across Spaces.
+        if !window.is_visible()? && !window.is_minimized()? {
+            let _ = window.set_visible_on_all_workspaces(true);
+            let native = window.ns_window()?.cast::<objc2::runtime::AnyObject>();
+            // SAFETY: the approval callbacks run on the main thread and the
+            // WebviewWindow owns this NSWindow for the duration of the call.
+            unsafe {
+                let _: () = objc2::msg_send![native, orderFrontRegardless];
+            }
+            let _ = window.emit("desktop-visibility", true);
+        }
+        return Ok(window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = interactive;
     window.unminimize()?;
     window.show()?;
     let _ = window.emit("desktop-visibility", true);

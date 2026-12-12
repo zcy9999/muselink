@@ -961,6 +961,16 @@ impl ServiceController {
                 let normalized = crate::core::config::normalize_host_home_prefix(root.clone());
                 *root = crate::core::access::normalize_network_root(&normalized);
             }
+            #[cfg(target_os = "macos")]
+            if access_for_validate.production() {
+                crate::core::volumes::prepare(
+                    &mut policy,
+                    saved_for_validate.as_ref(),
+                    edit.is_some(),
+                )?;
+            } else {
+                policy.bindings.clear();
+            }
             access_for_validate.validate_with_saved(&policy, saved_for_validate.as_ref())?;
             Ok(policy)
         })
@@ -1031,7 +1041,13 @@ impl ServiceController {
         let access = self.access.clone();
         let exec = self.exec.clone();
         tokio::task::spawn_blocking(move || {
-            access.save_and_reconcile(policy, legacy_read_only, || exec.reconcile_access())
+            #[cfg(target_os = "macos")]
+            let rebound = crate::core::volumes::rebound_aliases(saved.as_ref(), &policy);
+            #[cfg(not(target_os = "macos"))]
+            let rebound = Vec::new();
+            access.save_and_reconcile(policy, legacy_read_only, || {
+                exec.reconcile_rebound(&rebound)
+            })
         })
         .await
         .map_err(|_| {
@@ -1072,6 +1088,11 @@ impl ServiceController {
         }
         self.prewarm_file_search();
         Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn saved_access(&self) -> AccessPolicy {
+        self.access.policy().unwrap_or_default()
     }
 
     pub fn local_disk_aliases(&self) -> Vec<String> {
@@ -3799,6 +3820,8 @@ mod tests {
         let folders = AccessPolicy {
             mode: ScopeMode::Folders,
             roots: [("files".into(), profile.home.join("files"))].into(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: Default::default(),
             folder_grants: None,
             disks: None,
@@ -3954,6 +3977,8 @@ mod tests {
                 ("outside".into(), outside.clone()),
             ]
             .into(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: Default::default(),
             disks: Some(["test-disk".into()].into()),
             folder_grants: Some(
@@ -4125,6 +4150,8 @@ mod tests {
                 ("output".into(), output.clone()),
             ]
             .into(),
+            #[cfg(target_os = "macos")]
+            bindings: Default::default(),
             network_roots: Default::default(),
             folder_grants: Some(
                 [

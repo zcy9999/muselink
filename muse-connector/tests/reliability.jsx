@@ -1,3 +1,4 @@
+import "@/lib/webkit";
 // Browser-only fixture. Nothing reaches native IPC, a real service, or a user profile.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -29,7 +30,8 @@ window.__TAURI_INTERNALS__ = {
     if (command === "can_prune_audit") return !window.unreadableStore;
     if (command === "check_legacy") return null;
     if (command === "get_snapshot") return new Promise(resolve => window.pendingSnapshots.push(resolve));
-    if (command === "list_local_disks") return ["drive-c", "drive-d"];
+    if (command === "macos_access_status") return state.health;
+    if (command === "list_local_disks") return state.drives ?? ["drive-c", "drive-d"];
     if (command === "get_logs" || command === "read_export_logs") {
       window.reads.push({ command, args });
       const entries = await window.batches[args.kind];

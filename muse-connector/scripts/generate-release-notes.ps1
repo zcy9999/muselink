@@ -95,12 +95,8 @@ function Get-LocaleMetadata {
                 Subheading  = "What's new in {0}"
                 Footer      = "See [$FileName]($changelogUrl) and the [English quick start]($readmeUrl#quick-start)."
                 MacosNotice = @"
-> ⚠️ **Important note for macOS first launch**: macOS packages are ad-hoc signed and not notarized with an Apple Developer ID. On first launch:
-> 1. Try opening ``MuseLink.app`` once, then open **System Settings → Privacy & Security → Security** and click **Open Anyway**.
-> 2. If macOS Sequoia (15+) still reports that the app "is damaged and can't be opened", run once in Terminal:
->    ``````bash
->    xattr -dr com.apple.quarantine /Applications/MuseLink.app
->    ``````
+> **Installing or updating on Mac** Verify the checksum and drag MuseLink.app from the DMG or extracted ZIP into Applications. For an update, quit MuseLink from the menu bar and replace the app in its original location. Keep your data directory and check preferences, tokens and folder permissions after reopening. In-app alerts link to manual downloads.
+> Universal builds use ad hoc signing without Developer ID or Apple notarization. Gatekeeper may block the first launch or an update. Only for a trusted download, use Open Anyway if offered in System Settings → Privacy & Security (older Macs use System Preferences → Security & Privacy). Stop and verify the source if macOS reports damage or malware. Keep security checks enabled.
 "@
             }
         }
@@ -110,7 +106,8 @@ function Get-LocaleMetadata {
                 Subheading  = '{0} の変更点'
                 Footer      = "すべての変更履歴は [$FileName]($changelogUrl)、利用ガイドは [$ReadmeFileName]($readmeUrl) をご覧ください。"
                 MacosNotice = @"
-> ⚠️ **macOS 初回起動時のご注意**：macOS 版は Apple Developer ID による公証を行っていないため、初回起動時は **システム設定 → プライバシーとセキュリティ → セキュリティ** から **このまま開く** を選択してください。「壊れているため開けません」と表示される場合は、ターミナルで ``xattr -dr com.apple.quarantine /Applications/MuseLink.app`` を 1 回実行してください。
+> **Mac への導入と更新** チェックサムを確認し、DMG 内または ZIP を展開して得た MuseLink.app を「アプリケーション」に移します。更新時はメニューバーから終了し、元の場所でアプリを置き換えます。データフォルダーを残し、再起動後に設定、トークン一覧、フォルダー権限を確認してください。アプリは更新を通知し、ダウンロード先を開きます。
+> Universal 版はアドホック署名のみで、Developer ID 署名と Apple の公証はありません。初回起動や更新後に Gatekeeper が開くのを防ぐことがあります。入手元を信頼できる場合に限り、「システム設定 → プライバシーとセキュリティ」（旧版は「システム環境設定 → セキュリティとプライバシー」）で「このまま開く」が表示されれば選択できます。破損やマルウェアの警告が出たら中止し、入手元を再確認してください。保護機能は無効にしないでください。
 "@
             }
         }
@@ -128,7 +125,8 @@ function Get-LocaleMetadata {
                 Subheading  = '{0} 변경 사항'
                 Footer      = "전체 변경 내역은 [$FileName]($changelogUrl), 사용 가이드는 [$ReadmeFileName]($readmeUrl)를 참고하세요."
                 MacosNotice = @"
-> ⚠️ **macOS 첫 실행 시 안내**: macOS 패키지는 Apple Developer ID 공증 없이 배포되므로, 처음 실행할 때 **시스템 설정 → 개인정보 보호 및 보안 → 보안**에서 **확인 없이 열기**를 선택해 주세요. "손상되었기 때문에 열 수 없습니다" 오류가 표시되면 터미널에서 ``xattr -dr com.apple.quarantine /Applications/MuseLink.app``을 한 번 실행하세요.
+> **Mac 설치 및 업데이트** 체크섬을 확인한 다음 DMG 안에 있거나 ZIP을 풀어 얻은 MuseLink.app을 응용 프로그램으로 옮기세요. 업데이트 시 메뉴 막대에서 종료한 다음 기존 위치의 앱을 교체합니다. 데이터 폴더는 유지하고 다시 실행하여 설정, 토큰 목록 및 폴더 권한을 확인하세요. 앱에서는 업데이트 알림과 다운로드 링크를 제공합니다.
+> Universal 패키지는 임시 서명만 되어 있으며 Developer ID 서명과 Apple 공증이 없습니다. 처음 실행하거나 업데이트한 후 Gatekeeper가 차단할 수 있습니다. 출처를 신뢰하는 경우에만 시스템 설정 → 개인정보 보호 및 보안(이전 버전은 시스템 환경설정 → 보안 및 개인 정보 보호)에서 ‘확인 없이 열기’가 표시되면 선택하세요. 손상 또는 악성 소프트웨어 경고가 뜨면 중단하고 출처를 다시 확인하세요. 보안 검사는 끄지 마세요.
 "@
             }
         }
@@ -565,14 +563,9 @@ $blocks += @"
 | ``SHA256SUMS.txt`` | 核对上述全部发布产物的 SHA-256 校验和。 |
 | ``latest.json`` / ``*.sig`` | 供应用内自动更新器使用的双平台静态更新清单与 Minisign 签名文件。 |
 
-> ⚠️ **macOS 首次启动特别注意（重要）**：
-> - 本版本 macOS 包同时原生支持 **Apple Silicon（M 系列，macOS 11.0+）与 Intel Mac（macOS 10.13+）**，兼容 **macOS 14（Sonoma）及更早版本**。
-> - 由于 macOS 包尚未经过 Apple 开发者签名与公证（Notarization），从浏览器下载后首次打开会被 Gatekeeper 拦截，请按以下两步放行：
->   1. 先双击尝试打开一次 ``MuseLink.app``，被拦截后进入 **系统设置 → 隐私与安全性**，滚动到「安全性」区域点击 **仍要打开**；
->   2. 若在 macOS Sequoia（15+）上提示「已损坏，无法打开」，在终端执行一次以下命令清除下载隔离属性即可正常打开：
->      ``````bash
->      xattr -dr com.apple.quarantine /Applications/MuseLink.app
->      ``````
+> **Mac 首次安装与升级** 核对校验和后，把 DMG 中或 ZIP 解压出的 MuseLink.app 拖入「应用程序」。升级时先从菜单栏退出 MuseLink，再替换原位置的应用，保留用户数据目录。重开后核对偏好、令牌列表与文件权限。应用内只提醒并跳转下载。
+> Universal 包仅有 ad hoc 签名，未经 Developer ID 签名和 Apple 公证。首次打开或升级后，Gatekeeper 可能拦截。仅在确认来源可信且系统提供选项时，到「系统设置 → 隐私与安全性」（旧版「系统偏好设置 → 安全性与隐私」）点「仍要打开」。若提示损坏或恶意软件，请停止打开并重新核验来源，切勿关闭安全检查。
+> 二进制最低目标为 Intel 10.13、Apple Silicon 11.0。旧系统的界面取决于系统 WebKit，10.13–10.15 尽力适配，未逐版实测。
 > - Windows、Linux 与 macOS 三端现均完整支持文件 API、写受限沙箱命令执行（``exec``）、跨设备远程审批（``/approval``）及 Tailscale / Cloudflare 隧道（Linux 优先使用 ``bubblewrap`` 并支持 Kernel ≥ 5.13 Landlock 自动回退；macOS 使用系统内置 Seatbelt）。
 
 Windows 版本需要 WebView2；由于未进行商业代码签名，Windows 可能提示未知发布者。

@@ -25,6 +25,8 @@ pub(crate) fn open_directory(path: &std::path::Path) -> Result<std::fs::File, Er
         path: path.into(),
         requested_root: path.into(),
         requested_relative: Default::default(),
+        #[cfg(target_os = "macos")]
+        binding: None,
         reject_reparse: true,
     };
     #[cfg(unix)]
@@ -57,6 +59,8 @@ fn streamed_write_rejects_a_replaced_destination() {
         root: root.clone(),
         requested_root: dir.clone(),
         requested_relative: "export.csv".into(),
+        #[cfg(target_os = "macos")]
+        binding: None,
         reject_reparse: true,
     };
     std::fs::write(&target.path, "initial").unwrap();

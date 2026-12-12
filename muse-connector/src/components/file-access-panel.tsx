@@ -1,3 +1,4 @@
+import { MacRecovery, useMacAccess } from "./mac-access";
 import { toast } from "sonner";
 import { useLanguage, type Translate } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
@@ -26,7 +27,7 @@ function completeScope(saved: FileAccessPolicy) {
 }
 
 function isReservedDiskAlias(alias: string) {
-  return alias === "root" || alias === "test-disk" || /^drive-[a-z]$/i.test(alias);
+  return alias === "root" || alias === "test-disk" || /^vol-[a-f0-9]{32}$/i.test(alias) || /^drive-[a-z]$/i.test(alias);
 }
 
 function folderAlias(path: string, roots: Record<string, string>, avoidDiskAliases = false) {
@@ -56,7 +57,10 @@ function sameDiskSelection(left: string[] | null, right: string[] | null) {
   return a.every((value, index) => value === b[index]);
 }
 
-function DiskPicker({ selected, onChange, onClose, disabled }: {
+function DiskPicker({ selected, onChange, onClose, disabled, labels, mac, refresh }: {
+  refresh: () => Promise<void>;
+  labels: Record<string, string>;
+  mac: boolean;
   selected: string[] | null;
   onChange: (value: string[] | null) => void;
   onClose?: () => void;
@@ -79,7 +83,7 @@ function DiskPicker({ selected, onChange, onClose, disabled }: {
     setLoading(true);
     setError(false);
     try {
-      const aliases = await invoke<string[]>("list_local_disks");
+      const [aliases] = await Promise.all([invoke<string[]>("list_local_disks"), refresh()]);
       if (current === request.current) setAvailable(aliases);
     } catch {
       if (current === request.current) { setAvailable([]); setError(true); }
@@ -88,25 +92,25 @@ function DiskPicker({ selected, onChange, onClose, disabled }: {
     }
   };
   const toggle = (alias: string, checked: boolean) => {
-    const current = selected ?? available;
+    const current = selected ?? available.filter(alias => !alias.startsWith("vol-"));
     onChange(checked ? [...current, alias].sort() : current.filter(value => value !== alias));
   };
   return <DropdownMenu.Root onOpenChange={open}>
     <DropdownMenu.Trigger asChild>
       <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 w-fit max-w-full justify-between" disabled={disabled} aria-label={t("选择磁盘")}>
-        <span className="whitespace-normal text-left">{selected === null ? t("所有磁盘") : selected.length ? selected.map(alias => diskLabel(t, alias)).join(", ") : t("选择磁盘")}</span>
+        <span className="min-w-0 whitespace-normal break-all text-left">{selected === null ? (mac ? t("系统磁盘") : t("所有磁盘")) : selected.length ? selected.map(alias => labels[alias] ?? diskLabel(t, alias)).join(", ") : t("选择磁盘")}</span>
         <ChevronDown data-icon="inline-end" />
       </Button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content align="start" sideOffset={4} className="z-50 max-h-64 min-w-40 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-        <DropdownMenu.CheckboxItem className={itemClass} checked={selected === null} onSelect={event => event.preventDefault()} onCheckedChange={checked => onChange(checked ? null : [])}>
+      <DropdownMenu.Content align="start" sideOffset={4} className="z-50 max-h-64 max-w-[calc(100vw-2rem)] min-w-40 overflow-y-auto break-all rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+        {!mac && <DropdownMenu.CheckboxItem className={itemClass} checked={selected === null} onSelect={event => event.preventDefault()} onCheckedChange={checked => onChange(checked ? null : [])}>
           {indicator}{t("所有磁盘")}
-        </DropdownMenu.CheckboxItem>
+        </DropdownMenu.CheckboxItem>}
         {options.map(alias => <DropdownMenu.CheckboxItem key={alias} className={itemClass}
-          checked={selected === null ? available.includes(alias) : selected.includes(alias)} disabled={loading}
+          checked={selected === null ? !alias.startsWith("vol-") && available.includes(alias) : selected.includes(alias)} disabled={loading || (mac && alias.startsWith("vol-") && !labels[alias] && !selected?.includes(alias))}
           onSelect={event => event.preventDefault()} onCheckedChange={checked => toggle(alias, checked)}>
-          {indicator}{diskLabel(t, alias)}{!available.includes(alias) && !loading ? t("（当前不可用）") : ""}
+          {indicator}{labels[alias] ?? diskLabel(t, alias)}{!available.includes(alias) && !loading ? t("（当前不可用）") : ""}
         </DropdownMenu.CheckboxItem>)}
         {loading || error || !options.length ? <p role="status" className="px-2 py-1.5 text-caption text-muted-foreground">
           {loading ? t("正在读取本机磁盘…") : error ? t("读取失败，重新打开可重试。") : t("暂无可选磁盘。")}
@@ -142,6 +146,10 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
 }) {
   const { t, diagnostic } = useLanguage();
   const prefix = useId();
+  const mac = platform === "macos" && !development;
+  const health = useMacAccess(mac);
+  const proofs = useRef<Record<string, unknown>>({});
+  type Selection = string | { path: string; proof: unknown } | null;
   const [mode, setMode] = useState<FileAccessMode>(saved?.mode ?? "folders");
   const [roots, setRoots] = useState(initialRoots);
   const [networkRoots, setNetworkRoots] = useState<Record<string, string>>(saved?.network_roots ?? {});
@@ -151,7 +159,9 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
   const [error, setError] = useState<string | null>(null);
   const [addingNetwork, setAddingNetwork] = useState<false | "folders" | "full">(false);
   const [networkInput, setNetworkInput] = useState("");
-  const autoSave = !guided && hasFileGrant(saved);
+  // Choose precisely which volumes to grant before switching away from folders.
+  const choosingMacDisks = mac && mode === "full" && saved?.mode === "folders";
+  const autoSave = !guided && hasFileGrant(saved) && !choosingMacDisks;
   const folders = Object.entries(roots);
   const attachedNetworkFolders = Object.entries(networkRoots);
   const hasFolderNetworkRoots = folders.some(([, path]) => path.startsWith("\\\\"));
@@ -167,7 +177,7 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
   const changed = !saved || accessPolicyKey(policy) !== accessPolicyKey(saved);
   const effectiveScopeItems = saved ? [
     ...(accessOperations.some(op => saved[op] === "all_local")
-      ? saved.disks?.map(alias => diskLabel(t, alias)) ?? [t("所有磁盘")] : []),
+      ? saved.disks?.map(alias => health.labels[alias] ?? diskLabel(t, alias)) ?? [(mac ? t("系统磁盘") : t("所有磁盘"))] : []),
     ...Object.entries(saved.roots)
       .filter(([alias]) => accessOperations.some(op => saved[op] === "folders" && folderGrantEnabled(saved, op, alias)))
       .map(([, path]) => path),
@@ -192,6 +202,34 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
     updateDisks(saved.disks ?? null);
     setEnableAllOperations(false);
     setError(null);
+  };
+
+  const verifySelection = async (path: string, volume = false) => {
+    const picked = await bridge.run<Selection>(t("正在选择目录"), "pick_directory", { expected: path, volume }, undefined, false);
+    if (!picked.ok) { setError(picked.error); return false; }
+    const item = picked.data;
+    if (!item || typeof item === "string" || item.path !== path) {
+      delete proofs.current[path];
+      if (item) setError(t("请在访达中选择 {0}，确认此位置可沿用原有授权。", path));
+      return false;
+    }
+    proofs.current[path] = item.proof;
+    return true;
+  };
+
+  const withSelections = async (next: FileAccessPolicy) => {
+    if (!mac) return next;
+    for (const alias of next.disks ?? []) {
+      if (!alias.startsWith("vol-") || saved?.disks?.includes(alias)) continue;
+      const path = health.labels[alias];
+      if (!path) { setError(t("检查未通过，请重试")); return null; }
+      if (!await verifySelection(path, true)) return null;
+    }
+    const selected = new Set(Object.values(next.roots));
+    for (const alias of next.disks ?? []) {
+      if (health.labels[alias]) selected.add(health.labels[alias]);
+    }
+    return { ...next, bindings: Object.fromEntries(Object.entries(proofs.current).filter(([path]) => selected.has(path))) };
   };
 
   const commitPolicy = async ({
@@ -220,10 +258,12 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
     }
     setError(null);
     const edit = { expected_mode: saved?.mode ?? null, enable_all_operations: enableAll };
+    const checked = await withSelections(nextPolicy);
+    if (!checked) return { ok: false as const };
     const result = await bridge.run(
       t("正在保存文件授权"),
       "save_file_access",
-      { policy: nextPolicy, edit },
+      { policy: checked, edit },
       successMessage,
       reportError,
     );
@@ -231,9 +271,23 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
     return result;
   };
 
+  const recover = (path: string) => <MacRecovery path={path} state={health.states[path]} disabled={busy || changed}
+    settings={async () => {
+      const result = await bridge.run(t("正在打开系统隐私设置"), "open_tool_setup", { tool: "macos_files" }, undefined, false);
+      if (!result.ok) setError(result.error);
+    }}
+    select={async () => {
+      if (!saved || !await verifySelection(path, disks?.some(id => health.labels[id] === path))) return;
+      const result = await commitPolicy({ nextMode: saved.mode, nextRoots: saved.roots, nextDisks: saved.disks ?? null,
+        enableAll: false, force: true, successMessage: t("文件授权已保存") });
+      delete proofs.current[path];
+      if (result.ok) void health.refresh();
+    }} />;
+
   const removeFolder = async (name: string) => {
     const nextRoots = Object.fromEntries(Object.entries(roots).filter(([key]) => key !== name));
     if (!autoSave) {
+      delete proofs.current[roots[name]];
       setRoots(nextRoots);
       setError(null);
       return;
@@ -255,7 +309,7 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
 
   const selectFolder = async () => {
     setError(null);
-    const result = await bridge.run<string | null>(
+    const result = await bridge.run<Selection>(
       t("正在选择目录"),
       "pick_directory",
       { existing: [...Object.values(roots), ...Object.values(saved?.roots ?? {})] },
@@ -266,14 +320,18 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
       setError(result.error);
       return;
     }
-    const path = result.data;
-    if (!path) return;
-    if (Object.values(roots).some(existing => existing.toLowerCase() === path.toLowerCase())) {
+    const selection = result.data;
+    if (!selection) return;
+    const path = typeof selection === "string" ? selection : selection.path;
+    if (Object.values(roots).some(existing => platform === "windows"
+      ? existing.toLowerCase() === path.toLowerCase()
+      : existing === path)) {
       if (autoSave) toast.info(t("该文件夹已在授权列表中"));
       return;
     }
+    if (typeof selection !== "string") proofs.current[path] = selection.proof;
     const previousRoots = roots;
-    const nextRoots = { ...roots, [folderAlias(path, roots)]: path };
+    const nextRoots = { ...roots, [folderAlias(path, roots, mac)]: path };
     setRoots(nextRoots);
     if (!autoSave) return;
     const switchingFromFull = saved !== null && saved.mode !== mode;
@@ -286,7 +344,10 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
         ? (bridge.snapshot?.exec_enabled ? t("已切换为指定文件夹并保存；失去授权的命令已停止") : t("已切换为指定文件夹并保存"))
         : t("已添加文件夹并保存"),
     });
-    if (!savedResult.ok) setRoots(previousRoots);
+    if (!savedResult.ok) {
+      delete proofs.current[path];
+      setRoots(previousRoots);
+    }
   };
 
   const addNetworkFolder = async (target: "folders" | "full") => {
@@ -424,6 +485,12 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
       }
       return merged;
     };
+    if (mac && saved?.mode === "folders" && nextMode === "full") {
+      updateDisks([]);
+      setMode(nextMode);
+      setEnableAllOperations(false);
+      return;
+    }
     if (!autoSave) {
       if (nextMode === "full") {
         setNetworkRoots(carryFolderNetworkRoots());
@@ -517,7 +584,9 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
     if (autoSave || !canSave) return;
     setError(null);
     const edit = { expected_mode: saved?.mode ?? null, enable_all_operations: enableAllOperations };
-    const result = await bridge.run(t("正在保存文件授权"), "save_file_access", { policy, edit }, t("文件授权已保存"), false);
+    const checked = await withSelections(policy);
+    if (!checked) return;
+    const result = await bridge.run(t("正在保存文件授权"), "save_file_access", { policy: checked, edit }, t("文件授权已保存"), false);
     if (!result.ok) setError(result.error);
     else if (guided) onSaved();
   };
@@ -529,6 +598,10 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
     }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <CardTitle>{t("文件管理")}</CardTitle>
+        {mac && <Button type="button" size="sm" variant="outline" disabled={busy || health.checking} onClick={health.refresh}>
+          {health.checking ? t("检查中…") : t("重新检测")}
+        </Button>}
+        {health.failed && <FieldError>{t("检查未通过，请重试")}</FieldError>}
         {!autoSave ? (
           <Button type="submit" size="sm" disabled={!canSave}>
             {guided ? t("确认并继续") : t("保存授权")}
@@ -586,7 +659,7 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
                   className="shrink-0 accent-primary focus-visible:outline focus-visible:outline-ring"
                   onChange={() => void handleModeChange(key)}
                 />
-                <span>{key === "full" && !autoSave && canEnableAll && !enableAllOperations ? t("管理本机磁盘") : t(label)}</span>
+                <span>{key === "full" && (mac || (!autoSave && canEnableAll && !enableAllOperations)) ? t("管理本机磁盘") : t(label)}</span>
               </label>
             ))}
           </div>
@@ -606,7 +679,7 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
           {showDisks ? (
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <DiskPicker
+                <DiskPicker mac={mac} labels={health.labels} refresh={health.refresh}
                   selected={disks}
                   disabled={busy}
                   onChange={selection => { updateDisks(selection); setError(null); }}
@@ -664,10 +737,17 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
               ) : null}
             </div>
           ) : null}
-          {showDisks && platform === "macos" ? (
+          {mac && <p className="text-caption text-muted-foreground">{t("外置卷和网络卷需单独选择，仅支持文件访问与搜索。")}</p>}
+          {mac && showDisks && disks?.map(alias => {
+            const path = health.labels[alias];
+            return path && <div key={alias} className="flex flex-wrap items-center gap-2 text-caption">
+              <span className="break-all">{path}</span>{recover(path)}
+            </div>;
+          })}
+          {showDisks && platform === "macos" && (!mac || disks === null || disks.includes("root")) ? (
             <div className="flex flex-col gap-2">
               <p className="text-caption text-muted-foreground">
-                {t("在 macOS 上访问桌面、文稿或下载等目录时，请在系统弹窗中允许访问，或在「系统设置 → 隐私与安全性」为 MuseLink 开启对应权限或「完全磁盘访问权限」。")}
+                {t("访问桌面、文稿或下载时，请按需允许 MuseLink 访问相应文件夹。")}
               </p>
               <Button
                 type="button"
@@ -677,11 +757,11 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
                 disabled={busy}
                 onClick={async () => {
                   setError(null);
-                  const result = await bridge.run(t("正在打开系统隐私设置"), "open_tool_setup", { tool: "macos_full_disk_access" }, undefined, false);
+                  const result = await bridge.run(t("正在打开系统隐私设置"), "open_tool_setup", { tool: "macos_files" }, undefined, false);
                   if (!result.ok) setError(result.error);
                 }}
               >
-                {t("打开完全磁盘访问权限设置")}
+                {t("打开隐私设置")}
                 <ExternalLink data-icon="inline-end" />
               </Button>
             </div>
@@ -729,9 +809,10 @@ function AccessEditor({ bridge, saved, initialRoots, warnings, platform, develop
                   key={name}
                   id={guided ? undefined : setupRootTarget(name)}
                   tabIndex={-1}
-                  className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 focus-visible:outline focus-visible:outline-ring"
+                  className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border px-3 py-2 focus-visible:outline focus-visible:outline-ring"
                 >
                   <span className="min-w-0 flex-1 break-all text-caption">{path}</span>
+                  {mac && recover(path)}
                   {path.startsWith("\\\\") ? (
                     <Badge variant="outline" className="shrink-0">{t("网络目录")}</Badge>
                   ) : null}

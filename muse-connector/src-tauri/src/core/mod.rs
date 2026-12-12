@@ -23,3 +23,5 @@ mod spotlight;
 pub mod storage;
 pub mod token;
 pub(crate) mod tunnel_switch;
+#[cfg(target_os = "macos")]
+pub(crate) mod volumes;

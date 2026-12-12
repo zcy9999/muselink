@@ -1,3 +1,4 @@
+import { webkitCss } from "./scripts/webkit-css.ts";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -6,7 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  build: { target: ["safari11.1", "chrome87", "firefox78"], cssTarget: "safari11.1" },
+  plugins: [react(), tailwindcss(), webkitCss()],
 
   resolve: {
     alias: {

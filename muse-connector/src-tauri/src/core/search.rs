@@ -135,6 +135,9 @@ impl std::error::Error for SearchError {}
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 struct Scope {
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    mounts: BTreeMap<PathBuf, super::volumes::Binding>,
     roots: Vec<(String, PathBuf)>,
     excluded: Vec<PathBuf>,
 }
@@ -144,6 +147,16 @@ impl Scope {
         if roots.is_empty() || roots.values().any(|path| !path.is_absolute()) {
             return Err(SearchError::Invalid);
         }
+        #[cfg(target_os = "macos")]
+        let mounts = roots
+            .values()
+            .filter(|path| super::volumes::external(path))
+            .map(|path| {
+                super::volumes::Binding::read(path)
+                    .map(|id| (path.clone(), id))
+                    .map_err(|_| SearchError::CursorExpired)
+            })
+            .collect::<Result<_, _>>()?;
         let roots = roots
             .iter()
             .map(|(alias, path)| {
@@ -164,7 +177,12 @@ impl Scope {
             .collect();
         excluded.sort_unstable();
         excluded.dedup();
-        Ok(Self { roots, excluded })
+        Ok(Self {
+            #[cfg(target_os = "macos")]
+            mounts,
+            roots,
+            excluded,
+        })
     }
 
     fn allowed(&self, path: &Path) -> bool {
@@ -284,6 +302,12 @@ impl Scan {
                 }
             };
             let path = entry.path();
+            #[cfg(target_os = "macos")]
+            if super::volumes::mounted(&scope.roots[self.active_root].1)
+                != super::volumes::mounted(&path)
+            {
+                continue;
+            }
             if !scope.allowed(&path) {
                 continue;
             }
@@ -1146,6 +1170,19 @@ fn advance_scan(
     let Some(work) = state.scan.as_mut() else {
         return Ok(None);
     };
+    #[cfg(target_os = "macos")]
+    if state
+        .scope
+        .as_deref()
+        .unwrap()
+        .mounts
+        .iter()
+        .any(|(path, id)| super::volumes::Binding::read(path).as_ref() != Ok(id))
+    {
+        state.scan = None;
+        state.cursors.clear();
+        return Err(SearchError::CursorExpired);
+    }
     if !work.step(state.scope.as_deref().unwrap(), cancel)? {
         return Ok(None);
     }

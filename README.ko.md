@@ -108,7 +108,7 @@ MuseLink의 방향은 분명합니다. Muse가 로컬 컴퓨터에 닿지 못하
 | --- | --- |
 | 원격 보안 연결 | 고정 공인 IP나 포트 포워딩 없이 기본 Tailscale Funnel을 사용하며, Tailscale Serve(Tailnet 전용, 외부 비공개)와 본인 도메인의 Cloudflare 네임드 터널도 지원하여 암호화된 Muse 연결을 제공합니다. |
 | 멀티 디바이스 협업 | 여러 대의 Windows, Linux, macOS 컴퓨터를 동시에 연결할 수 있습니다. 각 기기마다 고유한 이름, 커넥터, 전용 토큰을 부여해 Muse에서 기기 이름으로 정확히 지정할 수 있으며, 온라인 이름 변경 및 확인 동기화를 지원합니다. |
-| 파일 권한 | 선택한 폴더와 그 하위 폴더 또는 로컬 고정 드라이브를 승인 범위로 지정할 수 있으며, 자격 증명과 민감한 시스템 경로를 기본으로 보호합니다. |
+| 파일 권한 | 선택한 폴더와 그 하위 폴더 또는 로컬 고정 드라이브를 승인 범위로 지정할 수 있으며, 자격 증명과 민감한 시스템 경로를 기본으로 보호합니다. Mac에서는 외장 볼륨과 마운트된 네트워크 공유를 개별적으로 선택할 수 있습니다. |
 | 원격 파일 도구 | Muse가 파일 이름으로 빠르게 검색하고 폴더 목록 조회, 파일 읽기·쓰기, 폴더 생성을 수행할 수 있으며, 대용량 파일 청크 읽기와 `raw=1` 원본 바이너리 스트리밍을 지원합니다. |
 | 제어된 명령 실행 | 기본값은 비활성화입니다. 활성화하면 Windows / Linux / macOS 쓰기 제한 샌드박스와 3단계 승인 아래에서 개발 도구 및 제어된 셸(Windows: PowerShell/cmd, Linux: sh/bash, macOS: zsh/bash/sh)을 원격 실행할 수 있으며, 크로스 디바이스 원격 승인 콘솔과 단계별 시간 제한 자동 승인도 선택할 수 있습니다. |
 | 전용 토큰 | **연결**에서 여러 Muse를 위한 개별 토큰을 발급할 수 있으며(SHA-256 해시만 저장, 평문은 1회만 표시), 토큰별 작업과 폴더 범위를 제한하고 맞춤형 설정 안내 복사, 개별 활성화/교체/폐기, Muse 이름 자동 동기화, 토큰 자동 마스킹 기반 호출자 감사를 지원합니다. |
@@ -127,14 +127,11 @@ MuseLink의 방향은 분명합니다. Muse가 로컬 컴퓨터에 닿지 못하
 | macOS 설치 이미지(Universal) | `MuseLink-<version>-macos-universal.dmg`를 열고 `MuseLink.app`을 `Applications` 폴더로 드래그합니다(Apple Silicon 및 Intel 지원, 업데이트 알림 및 직접 다운로드 링크 지원). |
 | macOS 포터블(Universal) | `MuseLink-<version>-macos-universal.app.zip`의 압축을 풀어 `MuseLink.app`을 바로 사용합니다. |
 
-같은 릴리스의 `SHA256SUMS.txt`를 사용해 다운로드한 파일의 무결성을 검증할 수 있습니다. MuseLink 실행 파일과 설치 프로그램은 코드 서명이 되어 있지 않으므로 Windows에서 알 수 없는 게시자 경고가 표시될 수 있습니다. Windows 릴리스용 무료 코드 서명을 [SignPath Foundation](https://signpath.org)에 신청했으며, 서명 정책은 [CODE_SIGNING_POLICY.md](./CODE_SIGNING_POLICY.md)에서 확인할 수 있습니다.
+같은 릴리스의 `SHA256SUMS.txt`를 사용해 다운로드한 파일의 무결성을 검증할 수 있습니다. Windows 실행 파일과 설치 프로그램은 코드 서명이 되어 있지 않으므로 Windows에서 알 수 없는 게시자 경고가 표시될 수 있습니다. Windows 릴리스용 무료 코드 서명을 [SignPath Foundation](https://signpath.org)에 신청했으며, 서명 정책은 [CODE_SIGNING_POLICY.md](./CODE_SIGNING_POLICY.md)에서 확인할 수 있습니다.
 
-> **macOS 첫 실행 시 중요 안내:** 현재 macOS 빌드는 임시(ad-hoc) 서명만 되어 있으며 Apple Developer ID로 공증(Notarization)되지 않았기 때문에, 브라우저에서 다운로드한 빌드를 처음 실행할 때 Gatekeeper가 실행을 차단합니다.
-> 1. `MuseLink.app`을 한 번 실행해 본 뒤, **시스템 설정 → 개인정보 보호 및 보안**에서 **보안** 섹션으로 스크롤하여 **확인 없이 열기**를 클릭합니다.
-> 2. macOS Sequoia(15 이상)에서 앱이 "손상되었기 때문에 열 수 없습니다"라고 계속 표시되는 경우, 터미널에서 다운로드 격리 속성을 한 번 제거합니다.
->    ```bash
->    xattr -dr com.apple.quarantine /Applications/MuseLink.app
->    ```
+> **Mac 설치 및 업데이트** 체크섬을 확인한 다음 DMG 안에 있거나 ZIP을 풀어 얻은 MuseLink.app을 응용 프로그램으로 옮기세요. 업데이트 시 메뉴 막대에서 종료한 다음 기존 위치의 앱을 교체합니다. 데이터 폴더는 유지하고 다시 실행하여 설정, 토큰 목록 및 폴더 권한을 확인하세요. 앱에서는 업데이트 알림과 다운로드 링크를 제공합니다.
+> Universal 패키지는 임시 서명만 되어 있으며 Developer ID 서명과 Apple 공증이 없습니다. 처음 실행하거나 업데이트한 후 Gatekeeper가 차단할 수 있습니다. 출처를 신뢰하는 경우에만 시스템 설정 → 개인정보 보호 및 보안(이전 버전은 시스템 환경설정 → 보안 및 개인 정보 보호)에서 ‘확인 없이 열기’가 표시되면 선택하세요. 손상 또는 악성 소프트웨어 경고가 뜨면 중단하고 출처를 다시 확인하세요. 보안 검사는 끄지 마세요.
+> 바이너리 최소 대상은 Intel 10.13 및 Apple Silicon 11.0입니다. 화면은 시스템 WebKit에 의존합니다. 10.13~10.15는 가능한 범위에서 지원하며 모든 버전에서 검증되지는 않았습니다.
 > (아래의 [소스에서 빌드 → Linux](#linux) / [macOS](#macos) 안내를 따라 로컬에서 직접 빌드할 수도 있습니다.)
 
 ## 빠른 시작
@@ -142,7 +139,7 @@ MuseLink의 방향은 분명합니다. Muse가 로컬 컴퓨터에 닿지 못하
 기본 연결 방식을 사용하려면 [Tailscale](https://tailscale.com/download)을 설치하고 로그인하세요.
 
 1. **개요** 또는 **연결**에서 **설정 가이드 시작**을 선택합니다.
-2. 승인할 폴더 또는 드라이브를 선택합니다. 드라이브 모드에서는 사용 가능한 모든 로컬 고정 드라이브가 기본으로 선택되며, 메뉴를 열어 범위를 좁힐 수 있습니다.
+2. 폴더나 디스크를 선택합니다. Mac에서는 Finder에서 외장 디스크나 네트워크 공유를 마운트하세요. 폴더에서 디스크로 전환할 때 대상을 선택하고 허용할 작업을 확인한 후 저장하세요. 외장 디스크만 공유할 때는 시스템 디스크를 선택하지 마세요.
 3. Muse 토큰을 생성하고 선택한 연결 방식을 준비합니다(Funnel은 공개 접근 승인, Serve는 Muse를 실행하는 클라우드 PC가 같은 Tailnet에 연결되어 있는지 확인, Cloudflare는 **연결**에서 도메인 및 네임드 터널 구성). 그다음 연결을 시작하고 엔드포인트를 확인합니다.
 4. 이 컴퓨터의 기기 이름을 저장하고 연결 안내를 Muse에 전송합니다. Muse가 해당 이름으로 커넥터를 생성하거나 업데이트했는지 확인한 뒤, Muse가 회신한 보안 카드에 토큰을 붙여넣습니다.
 5. 승인된 범위 내의 민감하지 않은 파일을 선택해 Muse가 반환하는 내용을 확인합니다.
@@ -159,12 +156,16 @@ MuseLink의 방향은 분명합니다. Muse가 로컬 컴퓨터에 닿지 못하
 
 **선택 삭제** 는 필터와 관계없이 삭제된 모든 Muse의 접근 로그와 보관 기록에 적용됩니다. 토큰 목록을 확인할 수 있을 때만 실행합니다. 비활성화하거나 교체한 토큰의 기록, 이름만 남은 기록, 시스템 감사 및 실행 로그는 유지합니다. 파일을 교체하지 못했다면 안내를 확인한 후 다시 시도하세요.
 
+**Mac 파일 권한** 열 수 없으면 경로와 계정 권한을 확인하세요. 개인정보 보호 제한이 있으면 필요한 폴더만 허용한 뒤 다시 확인하세요. 알림이 오지 않으면 메뉴 막대에서 승인 창을 열 수 있습니다.
+
+`/Volumes`에 마운트한 외장 디스크, 이동식 저장 장치, 네트워크 공유에서는 `/agent/v1`을 통해 허용된 검색, 목록 조회, 읽기와 쓰기만 가능합니다. 명령 작업 폴더로 사용할 수 없습니다. 연결이 끊겨도 설정이 유지되며 식별 정보가 일치하지 않으면 접근이 중지됩니다. 연결 대상을 확인한 후 같은 위치를 다시 선택하세요. 위치가 변경된 경우 기존 항목을 제거하고 다시 추가하세요. 공유를 다시 마운트하거나 재시동한 후에는 재확인이 필요할 수 있습니다. 저장한 볼륨이 오프라인이면 통합 검색에 누락된 범위가 표시됩니다. 같은 경로의 새 폴더를 다시 확인하면 해당 토큰의 시간 제한 자동 승인을 다시 설정해야 합니다.
+
 **Windows 검색** 로컬과 SMB 결과를 수정 시간 내림차순, 루트 별칭과 상대 경로 오름차순으로 표시합니다. 같은 검색 조건과 일회용 `next_cursor`로 다음 페이지를 요청하세요. 검색 중에는 `retry_after_ms` 후 첫 페이지부터 다시 시도하고 `scopes`에서 누락된 공유를 확인하세요. 커서는 최대 5분간 유효합니다. 권한 또는 색인 변경이나 만료로 409가 반환되면 처음부터 다시 검색하세요.
 
 ## 권한 및 연결 경계
 
 - **파일 및 민감 경로 보호**: Muse의 파일 작업은 저장된 접근 범위와 현재 OS 계정의 권한을 따릅니다. 폴더 선택 시 파일 시스템의 디렉터리 식별자를 기준으로 중복을 제거하므로 대소문자를 구분하는 볼륨에서는 대소문자만 다른 폴더를 개별적으로 승인할 수 있습니다. 자격 증명 디렉터리, 토큰이 포함된 설정 파일, 브라우저 자격 증명 저장소(`~/.muse-bridge`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.azure`, gcloud, `~/.npmrc`, `~/.pypirc`, macOS `~/Library/Keychains`, Chrome / Edge / Firefox 자격 증명 컨테이너 등)는 기본으로 제외되며, 시스템 폴더, 시작 프로그램/자동 실행 폴더, 셸 프로필, `.gitconfig`, 앱 디렉터리(macOS `.app` 번들 포함)는 기본으로 쓰기 보호됩니다. 읽기 및 원자적 쓰기는 열린 OS 핸들을 통해 검증됩니다. Windows 폴더 모드와 로컬 디스크 관리 모드 모두 LAN SMB/UNC 네트워크 공유 폴더 추가를 지원합니다(연결된 네트워크 드라이브는 정규 UNC 경로로 자동 변환되며 파일 읽기/쓰기 및 온디맨드 검색만 허용하고 명령 실행은 비활성화, Everything 백그라운드 모니터링 제외, 루트별 오프라인 격리로 공유가 오프라인이어도 앱 시작이나 로컬 드라이브에 영향을 주지 않고 해당 요청에만 HTTP 503 반환; 단 SMB 클라이언트는 서버 측 심볼릭 링크를 감지하거나 공유 호스트의 동시 수정을 막을 수 없습니다).
-- **작업 공간별 쓰기 제한 샌드박스**: 로컬 명령 실행은 Windows, Linux, macOS 3개 플랫폼 모두에서 지원되며 기본값은 비활성화입니다. **파일 권한**에서 활성화하고 읽기/쓰기가 가능한 승인 범위를 하나 이상 설정해야 Muse 설정 안내에 명령 도구가 포함됩니다(활성화 후 설정 안내를 다시 복사하세요). Windows는 `CreateRestrictedToken(WRITE_RESTRICTED)` + 작업 공간별 고유 SID + `JobObject` 제한을 사용하며, 작업 공간 내 `.git/hooks`와 `.git/config` 쓰기를 차단하고 실행 중 비상속 삭제 방지 핸들로 `.git` 및 hooks 이름 변경·삭제 우회를 막습니다(`Everyone`/`RESTRICTED` SID에 쓰기가 허용된 위치는 쓰기 가능), Linux는 `bubblewrap`을 우선 사용해(읽기 전용 루트 FS, 작업 공간·작업별 임시 디렉터리만 쓰기 허용, `--unshare-pid --die-with-parent`, `.git/hooks` 읽기 전용 잠금, `~/.muse-bridge`·`~/.ssh` 등 민감 디렉터리 `--tmpfs` 마스킹) `bwrap`이나 비특권 userns를 쓸 수 없는 환경에서는 네이티브 커널 Landlock LSM(Kernel ≥ 5.13)으로 자동 폴백합니다. macOS는 내장 `/usr/bin/sandbox-exec`(Seatbelt)로 쓰기 제한 프로필을 동적 생성해 작업 공간과 작업별 임시 디렉터리 외 쓰기를 기본 거부하고 `.git/hooks` 쓰기 차단 및 `.git` 이름 변경/삭제 우회 방지, `LaunchAgents`/`LaunchDaemons` 쓰기 차단, `~/.muse-bridge`·`~/.ssh`·`~/Library/Keychains` 등 민감 디렉터리 차단을 적용합니다. Linux와 macOS 모두 독립 프로세스 그룹(`setsid`/`killpg`)으로 하위 프로세스 트리를 정리하며, 모든 플랫폼에서 드라이브/`/` 루트 직접 실행을 거부하고 내부·자격 증명 환경 변수를 제거하며 샌드박스를 초기화할 수 없으면 fail-closed로 거부합니다.
+- **작업 공간별 쓰기 제한 샌드박스**: 로컬 명령 실행은 Windows, Linux, macOS 3개 플랫폼 모두에서 지원되며 기본값은 비활성화입니다. **파일 권한**에서 활성화하고 읽기/쓰기가 가능한 승인 범위를 하나 이상 설정해야 Muse 설정 안내에 명령 도구가 포함됩니다(활성화 후 설정 안내를 다시 복사하세요). Windows는 `CreateRestrictedToken(WRITE_RESTRICTED)` + 작업 공간별 고유 SID + `JobObject` 제한을 사용하며, 작업 공간 내 `.git/hooks`와 `.git/config` 쓰기를 차단하고 실행 중 비상속 삭제 방지 핸들로 `.git` 및 hooks 이름 변경·삭제 우회를 막습니다(`Everyone`/`RESTRICTED` SID에 쓰기가 허용된 위치는 쓰기 가능), Linux는 `bubblewrap`을 우선 사용해(읽기 전용 루트 FS, 작업 공간·작업별 임시 디렉터리만 쓰기 허용, `--unshare-pid --die-with-parent`, `.git/hooks` 읽기 전용 잠금, `~/.muse-bridge`·`~/.ssh` 등 민감 디렉터리 `--tmpfs` 마스킹) `bwrap`이나 비특권 userns를 쓸 수 없는 환경에서는 네이티브 커널 Landlock LSM(Kernel ≥ 5.13)으로 자동 폴백합니다. macOS는 내장 `/usr/bin/sandbox-exec`(Seatbelt)로 쓰기 제한 프로필을 동적 생성해 작업 공간과 작업별 임시 디렉터리 외 쓰기를 기본 거부하고 `.git/hooks` 및 `.git/config` 쓰기 차단 및 `.git` 이름 변경/삭제 우회 방지, `LaunchAgents`/`LaunchDaemons` 쓰기 차단, `~/.muse-bridge`·`~/.ssh`·`~/Library/Keychains` 등 민감 디렉터리 차단을 적용합니다. Linux와 macOS 모두 독립 프로세스 그룹(`setsid`/`killpg`)으로 하위 프로세스 트리를 정리하며, 모든 플랫폼에서 드라이브/`/` 루트 직접 실행을 거부하고 내부·자격 증명 환경 변수를 제거하며 샌드박스를 초기화할 수 없으면 fail-closed로 거부합니다.
   - 샌드박스 확인에 실패하면 명령 실행이 일시 정지됩니다. 파일 권한에서 다시 확인하거나 MuseLink를 재시작하세요. 확인에 성공하면 이전에 켜 두었던 경우에만 명령 실행이 재개됩니다.
   - 시작, 재활성화 및 수동 확인 시 샌드박스 검사 결과를 갱신합니다. 샌드박스 자체의 시작 실패가 확인되면 다시 검사합니다. 일반 명령 오류는 재검사를 유발하지 않으며 명령을 자동으로 다시 실행하지 않습니다. 검사에 실패하면 실행을 중단합니다. 복구 후 기존 설정은 유지하고 회수된 권한은 복원하지 않습니다.
 - **3단계 위험 모델, 크로스 디바이스 원격 승인 및 시간 제한 자동 승인**:
@@ -239,7 +240,7 @@ MuseLink는 사용자의 Muse 계정에 접근하지 않습니다. Muse 공식 �
 
 ### macOS에서 "손상되었기 때문에 열 수 없습니다" 또는 Gatekeeper 차단이 뜨면 어떻게 하나요?
 
-사전 빌드된 macOS 패키지는 아직 Apple Developer ID 공증을 받지 않아 브라우저에서 내려받은 뒤 처음 실행할 때 Gatekeeper가 차단합니다. 한 번 실행을 시도한 뒤 **시스템 설정 → 개인정보 보호 및 보안**에서 **확인 없이 열기**를 클릭하고, macOS Sequoia(15 이상)에서 계속 손상 경고가 표시되면 터미널에서 `xattr -dr com.apple.quarantine /Applications/MuseLink.app`을 한 번 실행하세요(자세한 내용은 [다운로드 및 설치](#다운로드-및-설치) 참고).
+출처와 무결성을 확인한 경우에만 ‘확인 없이 열기’를 사용하세요. 손상 또는 악성 소프트웨어 경고가 뜨면 중단하세요. [다운로드 및 설치](#다운로드-및-설치)를 참조하세요.
 
 ## 소스에서 빌드
 
@@ -301,11 +302,11 @@ pnpm -C muse-connector tauri build --bundles app --config '{"bundle":{"createUpd
 
 앱 번들은 `muse-connector/src-tauri/target/release/bundle/macos/`에 생성됩니다. 바이너리만 생성하려면 `pnpm -C muse-connector tauri build --no-bundle`을 실행해 `muse-connector/src-tauri/target/release/muse-connector`를 얻을 수 있습니다. 로컬 UI 개발에는 Windows와 동일한 격리 구성을 사용하는 `pnpm -C muse-connector tauri dev`를 사용하세요.
 
-**설정 안내:** 공식 웹사이트 또는 Mac App Store에서 Tailscale 앱을 설치하고 로그인하세요. 앱은 번들 내부 CLI(`/Applications/Tailscale.app/Contents/MacOS/Tailscale`)와 Homebrew로 설치된 (`tailscale` / `cloudflared`, `/opt/homebrew/bin`)를 자동으로 탐지합니다. **로컬 드라이브 관리(전체 접근)**로 데스크톱, 문서, 다운로드 등 보호된 폴더에 접근할 때는 macOS 시스템 프롬프트를 허용하거나 **시스템 설정 → 개인정보 보호 및 보안**에서 `MuseLink`에 해당 권한(또는 **전체 디스크 접근 권한**)을 부여하세요.
+**설정 안내:** 공식 웹사이트 또는 Mac App Store에서 Tailscale 앱을 설치하고 로그인하세요. 앱은 번들 내부 CLI(`/Applications/Tailscale.app/Contents/MacOS/Tailscale`)와 Homebrew로 설치된 (`tailscale` / `cloudflared`, `/opt/homebrew/bin`)를 자동으로 탐지합니다. 데스크톱, 문서 및 다운로드는 필요할 때만 허용하세요.
 
-**샌드박스 명령 실행:** macOS에서도 제어된 명령 실행과 크로스 디바이스 원격 승인을 지원합니다(기본 꺼짐). 별도 의존성 없이 시스템 내장 `/usr/bin/sandbox-exec`(Seatbelt) 쓰기 제한 샌드박스를 사용해 승인된 작업 공간과 작업별 임시 디렉터리로 쓰기를 제한하고 `.git/hooks`를 잠그며 `~/.muse-bridge`·`~/.ssh`·`~/Library/Keychains` 등 민감 디렉터리를 차단합니다. Finder나 Dock에서 실행할 때도 Homebrew(`/opt/homebrew/bin`), `/usr/local/bin`, `~/.cargo/bin` 등 표준 개발 도구 `PATH`를 자동으로 보완합니다.
+**샌드박스 명령 실행:** macOS에서도 제어된 명령 실행과 크로스 디바이스 원격 승인을 지원합니다(기본 꺼짐). 별도 의존성 없이 시스템 내장 `/usr/bin/sandbox-exec`(Seatbelt) 쓰기 제한 샌드박스를 사용해 승인된 작업 공간과 작업별 임시 디렉터리로 쓰기를 제한하고 `.git/hooks` 및 `.git/config`를 잠그며 `~/.muse-bridge`·`~/.ssh`·`~/Library/Keychains` 등 민감 디렉터리를 차단합니다. Finder나 Dock에서 실행할 때도 Homebrew(`/opt/homebrew/bin`), `/usr/local/bin`, `~/.cargo/bin` 등 표준 개발 도구 `PATH`를 자동으로 보완합니다.
 
-**참고:** 사전 빌드된 macOS 번들은 현재 임시(ad-hoc) 서명만 되어 있고 공증되지 않았으므로 브라우저에서 다운로드한 빌드를 처음 실행할 때 Gatekeeper 경고가 표시됩니다(위의 **다운로드 및 설치** 섹션에 안내된 2단계 절차를 따르거나 이 섹션의 명령으로 로컬에서 직접 빌드하세요).
+바이너리 최소 대상은 Intel 10.13 및 Apple Silicon 11.0입니다. 화면은 시스템 WebKit에 의존합니다. 10.13~10.15는 가능한 범위에서 지원하며 모든 버전에서 검증되지는 않았습니다.
 
 ## 커뮤니티
 
