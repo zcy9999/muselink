@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+### 追加・改善
+- **ローカル CLI 実行ツールのカスタム実行ファイルパス指定に対応**（[#61](https://github.com/Aenvo/MuseLink/issues/61) · [@AiLee77](https://github.com/AiLee77) 提案）：「Agent 接続」ページの自動実行エリアに「カスタムパス」パネルを追加し、ポータブル版 Codex（Codex Desktop ポータブル版の `resources\codex.exe` 等）や `PATH` 外に配置された Claude Code / Codex CLI を直接選択・検証して利用できるようになりました。いつでもワンクリックで自動検出へ戻せます。
+  - `profile.rs` に `DesktopState.agent_task_cli_paths`（デスクトップ設定専用で `/agent/v1`・`/approval` からは変更不可）を追加。`cli_runner.rs` に静的パス検証（絶対パス必須、ネットワーク共有パスおよび非実行ファイルを拒否）と 4 秒上限のウィンドウ非表示・読み取り専用プローブ（`codex exec --help` / `claude --version`、Windows `ChildJob` / Unix `setsid`+`killpg` 回収）を実装し、デスクトップ GUI ランチャーの誤選択や応答停止を防止するとともに、カスタムパス無効時は `PATH` へ暗黙フォールバックせず明示エラーを通知します。
+  - `access_runtime.rs` の動的書き込み保護を外部検索用とカスタム CLI 用に分離して相互上書きを防ぎ、設定済み CLI 実行ファイルとその正規化先を書き込み保護対象へ自動追加。`pick_executable` のツール別ダイアログタイトルと Windows 実行ファイルフィルターおよび 4 言語 UI 文言もあわせて整備しました。
+- **macOS マウント済みネットワークボリュームの自動検出と隔離に対応**：macOS でマウントされた SMB / NFS / AFP / WebDAV 等のリモートボリュームをネットワークフォルダーとして自動識別し、コマンド実行の既定禁止・常駐バックグラウンドスキャンの抑止・アンマウント時のオフライン隔離を適用して、ローカルディスクや起動に影響を与えないようにしました。
+  - `core/access.rs` に macOS 向け `libc::statfs`（`f_fstypename` と `MNT_LOCAL`）判定を実装し（APFS・HFS+・ExFAT やローカル FUSE ボリュームはローカル維持、アンマウント時も `/Volumes` へフォールバックしない）、`core/access_runtime.rs` で保存済み `network_roots` のネットワーク属性を保持、`lib.rs::resolve_network_folder` と `file-access-panel.tsx` で macOS のネットワークパス追加とバッジ表示に対応しました。
+- **手動でマージ競合を解消した後の管理 Worktree 状態自動同期を修正**：管理下の Git Worktree マージで競合が発生し、ターミナル側で手動解消・コミットした場合に、MuseLink がタスクブランチの取り込み済みを自動検出してマージ済み状態へ同期するよう改善し、アーカイブや削除時に未マージと誤判定されないようにしました。
+  - `core/agent_tasks/git_ops.rs` に `is_worktree_branch_merged`（進行中の `MERGE_HEAD` がなく worktree に未コミット変更もない状態で `git merge-base --is-ancestor` を確認）を追加し、`runtime.rs` の詳細取得・マージ・破棄・ゴミ箱移動および `worktree_has_unmerged_changes` に組み込みました。
+- **エントリ自己チェック接続失敗（`stage=connect`）時のループバック切り分けヒントを補強**（[#39](https://github.com/Aenvo/MuseLink/issues/39)）：接続段階で失敗した際に、まず `ping 127.0.0.1` でローカルループバックを確認するよう案内し、Windows 環境では管理者権限で Windows ファイアウォールをオフ→オンにして WFP フィルターテーブルを再構築する対処手順もあわせて表示します。
+  - `lib.rs` に `stage_connect_error_message` を切り出し、4 言語メッセージとユニットテストを追加しました。
+- **ローカル Agent ブランドアイコン拡充とクライアント識別精度の向上**：「Agent 接続」および連携タスク画面に CodeBuddy・WorkBuddy・CommandCode・Hermes・Ollama・OMP・Pi・Qwen・ZCode・Zhipu・Anthropic の 11 ブランドアイコンを追加し、識別精度とダークテーマ視認性を高めました。
+  - `core/mcp_server.rs` で汎用 SDK 名の場合に `clientInfo.title` へフォールバックするよう対応し、`User-Agent` のトークン識別表を拡張。`brand-logos.tsx` の `resolveAgentBrand` をトークン境界一致へ刷新（`copilot` や `api` が `pi` に誤一致するのを防止）し、`antigravity.svg`・`hermes.svg` を含む複雑な多色 SVG を静的アセット化して ID 競合とフィルター再合成負荷を解消しました。
+- **ローカル CLI 自動実行の互換性強化とスナップショット性能最適化**：Claude Code・Codex のヘッドレス権限互換、引数非互換エラー診断、同時実行上限と終了タスク連動回収を強化しつつ、状態ポーリング時の重複ディスク走査とロック内システムコールを解消しました。
+  - `core/cli_runner.rs` と `service.rs` で Claude `WorkspaceAuto` に `--allowedTools mcp__muselink__*`、Codex `WorkspaceAuto` に `-c approval_policy="never"` を付与し、`NO_COLOR=1`/`FORCE_COLOR=0` 注入と `output_tail` の ANSI 除去、短時間異常終了時の引数非互換ガイド、自動起動の同時実行上限（`MAX_CONCURRENT_AUTO_RUNS = 2`）・空き枠自動補完、終端状態タスクのプロセスツリー回収を追加しました。
+  - `core/agent_tasks/runtime.rs` で `archived_bytes` を 60 秒キャッシュして毎回のスナップショットでの再帰走査を排除し、`core/access_runtime.rs` で `network_root_aliases` を事前キャッシュしてロック内での macOS `statfs` 呼び出しを除去、`service.rs` の SCM 確認・ログ容量計算にも 15 秒キャッシュ（ログ消去時は即時失効）を導入しました。
+
 ### 改善・修正
 - **逆引き継ぎの本文を Muse がタスク一覧から直接読めるように**（[#62](https://github.com/Aenvo/MuseLink/pull/62) · [@sukesan666](https://github.com/sukesan666)）：あなたの承認を経てローカル Agent から Muse に届いた逆引き継ぎの本文と添付ファイル一覧が、タスク一覧・単一タスクの状態・受領（ack）の返答に含まれるようになり、Muse が「本文は承認コンソールでしか読めない」と誤解しなくなりました。四言語の Muse 向け接続案内にも「本文と添付を読み、受領してから作業する」流れを明記しました。
   - `agent_to_muse` 方向のタスクのみが対象：`GET /agent/v1/agent-tasks` の各項目に `summary`（4 KiB 超は切り詰めて `summary_truncated` を付与）と `handoff_files`（相対パス）を追加し、`GET /agent/v1/agent-tasks/{task_id}` と `POST .../ack` には全文の `summary`・`summary_truncated`・`handoff_files`（サイズと SHA-256 付き）を追加。Muse → Agent 方向の結果本文は従来どおり feed の `result_summary`（レビュー待ち時）と `/result` のみで提供し、公開範囲とトークン判定は変更なし。
